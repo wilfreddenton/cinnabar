@@ -433,6 +433,30 @@ fn transaction_targets(captured: &mut client_session::CapturedPackets) -> Vec<[i
         .collect()
 }
 
+/// The same targeted chest opens on a tap and receives no transaction during a food hold.
+#[test]
+fn touch_food_hold_leaves_chest_closed() {
+    for food_hold in [true, false] {
+        let (mut world, mut captured) = fixture();
+        let mut targets = crate::semantic_controls::SemanticTouchTargets::default();
+        targets.food_hold = food_hold;
+        world.insert_resource(targets);
+        let takes = world
+            .run_system_cached(
+                |target: crate::block_use::UsePressTarget, movement: Res<MovementTicker>| {
+                    target.block_takes_press(&movement)
+                },
+            )
+            .unwrap();
+        assert_eq!(takes, !food_hold);
+        world.run_system_cached(produce_block_use).unwrap();
+        assert_eq!(
+            transaction_targets(&mut captured),
+            if food_hold { vec![] } else { vec![[4, 2, 6]] }
+        );
+    }
+}
+
 /// Placement casts the pick of the frame before the tick, not this frame's post-tick view.
 #[test]
 fn a_block_press_casts_the_pick_taken_before_the_tick() {
