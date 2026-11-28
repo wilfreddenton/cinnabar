@@ -73,6 +73,11 @@ impl ControlModes {
         }
     }
 
+    /// Toggle intent survives finger lift and sprint stopping when the player stands still.
+    pub(super) fn latched_buttons(&self) -> (bool, bool) {
+        (self.sprint_toggled, self.sneak_toggled)
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -199,6 +204,30 @@ mod tests {
             forward,
             ..ControlObservation::default()
         }
+    }
+
+    #[test]
+    fn touch_toggles_survive_lift_and_stop_on_second_press() {
+        let mut modes = ControlModes::default();
+        let touch = ControlObservation {
+            touch_input: true,
+            toggle_sprint: true,
+            toggle_sneak: true,
+            ..frame(0, 1.0)
+        };
+        let press = ControlObservation {
+            sprint_pressed: true,
+            sneak_pressed: true,
+            sprint_held: true,
+            sneak_held: true,
+            ..touch
+        };
+        let down = modes.update(press);
+        assert!(down.sprint_request && down.sneaking);
+        let up = modes.update(touch);
+        assert!(up.sprint_request && up.sneaking);
+        let off = modes.update(press);
+        assert!(!off.sprint_request && !off.sneaking);
     }
 
     /// Analogue admission and continuation have distinct input thresholds.

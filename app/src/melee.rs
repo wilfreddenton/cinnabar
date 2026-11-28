@@ -363,6 +363,21 @@ fn maintain_attacks(
                 &context.input,
                 Action::Attack,
             ));
+    // Keep the hand swinging across gaps during touch mining. A miss has no damage target.
+    if attack_held
+        && context.input.phase(Action::Attack).held
+        && input.is_some_and(|snapshot| snapshot.input_mode == semantic_input::InputMode::Touch)
+        && target.crosshair == Some(gameplay::melee::Crosshair::Miss)
+    {
+        let tick = movement.completed_tick();
+        let duration = selected_attack_timing(&player, &context.client_world)
+            .and_then(|timing| timing.swing_duration_ticks);
+        swings.try_swing_before_tick_for_item(
+            tick.saturating_add(1),
+            context.effects.mining_tick(tick, tick).0,
+            duration,
+        );
+    }
     let requested = context
         .mod_interaction
         .as_ref()

@@ -10,7 +10,7 @@ mod prediction;
 mod simulator;
 mod world;
 
-pub use aabb::{Aabb, PLAYER_HEIGHT, PLAYER_WIDTH, depenetrate_player};
+pub use aabb::{Aabb, FACE_CONTACT_TOLERANCE, PLAYER_HEIGHT, PLAYER_WIDTH, depenetrate_player};
 pub use conformance::{
     ConformanceError, LegacyTickResult, LegacyTraceRecord, ScenarioAudit, ScenarioEvidence,
     ScenarioScript, ScenarioStep, ScenarioWorld, TraceRecord, audit_scenario_trace_jsonl,
@@ -28,9 +28,10 @@ pub use simulator::{
     ControlledTickResult, DEFAULT_MOVEMENT_SPEED, JUMP_DELAY_TICKS, MAX_BLOCK_SAMPLES_PER_TICK,
     MAX_SAFE_LIQUID_VELOCITY, MovementEffects, MovementEnvironment, MovementInput, MovementMode,
     NORMAL_GRAVITY, PlayerState, ProcessedControls, RiptideLaunch, SNEAKING_HEIGHT_CHANGE_VERSION,
-    SPRINT_SPEED_MULTIPLIER, SimulationError, Simulator, SneakProfile, TickResult, VerticalPhysics,
-    boat_paddle_power, descends_through_block, mover_collision_boxes_with_provenance, pose_fits,
-    sample_actor_liquid_submersion, sample_liquid_submersion, sample_water_head, tick_boat,
+    SPRINT_SPEED_MULTIPLIER, STEP_HEIGHT, SimulationError, Simulator, SneakProfile, TickResult,
+    VerticalPhysics, boat_paddle_power, descends_through_block,
+    mover_collision_boxes_with_provenance, pose_fits, sample_actor_liquid_submersion,
+    sample_liquid_submersion, sample_water_head, tick_boat,
 };
 
 pub use world::{

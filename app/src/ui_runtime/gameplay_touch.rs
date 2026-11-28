@@ -19,6 +19,7 @@ use client_shell::{
     ui_resources::{UiPresentationResource, UiRuntimeResource},
 };
 
+mod hotbar;
 pub(crate) mod world_gestures;
 use world_gestures::{WorldTarget, WorldTouches};
 
@@ -134,10 +135,47 @@ fn apply_touch_events(
     Ok(frame)
 }
 
+/// Turns actual button-down events into one held action for the normal crouch path.
+#[derive(Default)]
+struct TouchCrouch {
+    session: Option<u64>,
+    held: bool,
+}
+
+impl TouchCrouch {
+    fn sample(
+        &mut self,
+        session: Option<u64>,
+        presses: &[u16],
+    ) -> Option<semantic_input::ActionPhase> {
+        if self.session != session {
+            self.held = false;
+            self.session = session;
+        }
+        session?;
+        let was_held = self.held;
+        for &button in presses {
+            if button == touch::SNEAK {
+                self.held = !self.held;
+            }
+        }
+        Some(semantic_input::ActionPhase {
+            pressed: !was_held && self.held,
+            held: self.held,
+            released: was_held && !self.held,
+        })
+    }
+}
+
 /// What world touches read and publish.
 #[derive(SystemParam)]
 pub(crate) struct WorldTouchContext<'w, 's> {
     touches: Local<'s, WorldTouches>,
+    crouch: Local<'s, TouchCrouch>,
+    settings: Option<Res<'w, client_state::RuntimeSettings>>,
+    physics: Option<Res<'w, client_interaction::movement::LocalPhysicsController>>,
+    hotbar: Local<'s, Option<hotbar::Hold>>,
+    locomotion: Option<Res<'w, client_interaction::movement::LocomotionState>>,
     melee: Option<Res<'w, crate::melee::MeleeTarget>>,
     time: Option<Res<'w, Time<Real>>>,
     point: Option<ResMut<'w, FreeformPickPoint>>,
@@ -196,6 +234,8 @@ pub(crate) fn drive_gameplay_touch_targets(
     let Some(mut presentation) = presentation.filter(|view| view.touch_controls_enabled()) else {
         state.clear();
         world_touches.forget();
+        *world_touches.crouch = TouchCrouch::default();
+        *world_touches.hotbar = None;
         return;
     };
     let gameplay = match (player.as_deref(), windows.single()) {
@@ -208,6 +248,10 @@ pub(crate) fn drive_gameplay_touch_targets(
     let (Some(window), Some(mut player)) = (gameplay, player) else {
         state.clear();
         world_touches.forget();
+        *world_touches.crouch = TouchCrouch::default();
+        *world_touches.hotbar = None;
+        presentation.set_touch_drop_progress(None);
+        presentation.set_touch_button_latches(false, false);
         presentation.set_touch_contacts(Vec::new());
         presentation.close_touch_utilities();
         return;
@@ -244,7 +288,7 @@ pub(crate) fn drive_gameplay_touch_targets(
         pressed,
         mod_taps,
         cancelled,
-    } = match apply_touch_events(&mut state, events, |position| {
+    } = match apply_touch_events(&mut state, events.clone(), |position| {
         presentation.gameplay_touch_region(position, size)
     }) {
         Ok(frame) => frame,
@@ -291,10 +335,95 @@ pub(crate) fn drive_gameplay_touch_targets(
             }
             state.clear();
             world_touches.forget();
+            *world_touches.crouch = TouchCrouch::default();
+            *world_touches.hotbar = None;
+            presentation.set_touch_drop_progress(None);
+            presentation.set_touch_button_latches(false, false);
             presentation.set_touch_contacts(Vec::new());
             return;
         }
     };
+    let now = world_touches
+        .time
+        .as_ref()
+        .map_or(Duration::ZERO, |time| time.elapsed());
+    let ledger = ui.inventory_ledger(&player);
+    let session = ui.session_id();
+    let hold = &mut *world_touches.hotbar;
+    let mut progress = None;
+    if mod_buttons_covered {
+        *hold = None;
+    } else {
+        for (id, phase, position) in events {
+            let owns = hold.as_ref().is_some_and(|active| active.owns(id));
+            if phase != TouchPhase::Started && !owns {
+                continue;
+            }
+            let slot = || {
+                presentation
+                    .gameplay_touch_region(position, size)
+                    .map(|region| region.hit_id)
+                    .filter(|id| (touch::HOTBAR_1..=touch::HOTBAR_9).contains(id))
+                    .map(|id| (id - touch::HOTBAR_1) as u8)
+            };
+            match phase {
+                TouchPhase::Started => {
+                    if let Some(slot) = slot() {
+                        *hold = hotbar::Hold::begin(
+                            id,
+                            slot,
+                            ledger.displayed_stack(slot),
+                            session,
+                            now,
+                        );
+                    } else if owns {
+                        *hold = None;
+                    }
+                }
+                TouchPhase::Moved if slot() == hold.as_ref().map(|active| active.slot()) => {}
+                _ => *hold = None,
+            }
+        }
+        if let Some(active) = hold.as_ref() {
+            let slot = active.slot();
+            match active.progress(ledger.displayed_stack(slot), session, now) {
+                Some(1.0) => {
+                    if player.selected_hotbar_slot() == Some(slot) {
+                        targets.hotbar_stack_drop = Some(slot);
+                    }
+                    *hold = None;
+                }
+                Some(fraction) => progress = Some((slot, fraction)),
+                None => *hold = None,
+            }
+        }
+    }
+    presentation.set_touch_drop_progress(progress);
+    let toggle_crouch = !mod_buttons_covered
+        && world_touches.settings.as_ref().is_some_and(|settings| {
+            settings
+                .user_settings_update()
+                .1
+                .gameplay
+                .touch_toggle_sneak
+        })
+        && world_touches.physics.as_ref().is_some_and(|physics| {
+            physics.is_active()
+                && !matches!(
+                    physics.mode(),
+                    sim::MovementMode::Flying | sim::MovementMode::Riding
+                )
+        })
+        && !player
+            .facts
+            .input_locks()
+            .blocks(protocol::ClientInputLock::Sneak)
+        && !world
+            .as_ref()
+            .is_some_and(|world| world.dimension_transfer.active() || world.respawn.input_held());
+    targets.touch_crouch = world_touches
+        .crouch
+        .sample(toggle_crouch.then_some(session), &pressed);
     for hit_id in pressed {
         targets.press(hit_id);
     }
@@ -315,9 +444,30 @@ pub(crate) fn drive_gameplay_touch_targets(
         for id in cancelled {
             world_touches.touches.cancel(id);
         }
+        let food = world
+            .as_ref()
+            .and_then(|world| world.stream.as_ref())
+            .and_then(|stream| {
+                let item = player.selected_stack()?.network_id;
+                let profile = stream.authority().item_use_profile(item);
+                if profile.consumption != assets::item_use::ItemConsumption::Eat {
+                    return None;
+                }
+                Some(world_gestures::Food {
+                    slot: player.selected_hotbar_slot()?,
+                    item,
+                    ready: client_interaction::item_use::selection::needs_met(
+                        &player,
+                        stream,
+                        &ui,
+                        profile.requirement,
+                    ),
+                })
+            });
         let frame = world_touches
             .touches
-            .apply(&mut held, &mut lifted, now, size, target);
+            .apply(&mut held, &mut lifted, now, size, target, food);
+        targets.food_hold = frame.food_hold;
         for hit_id in frame.pressed {
             targets.press(hit_id);
         }
@@ -328,9 +478,17 @@ pub(crate) fn drive_gameplay_touch_targets(
     } else {
         world_touches.forget();
     }
+    let (sprint, sneak) = world_touches
+        .locomotion
+        .as_ref()
+        .map_or((false, false), |state| state.touch_button_latches());
+    presentation.set_touch_button_latches(
+        sprint,
+        targets.touch_crouch.map_or(sneak, |phase| phase.held),
+    );
     presentation.set_touch_contacts(held.clone());
     let look_scaled = |sample: TouchContact| {
-        if sample.hit_id == Some(touch::LOOK_SURFACE) {
+        if matches!(sample.hit_id, Some(touch::LOOK_SURFACE | touch::ATTACK)) {
             TouchContact {
                 delta: [
                     sample.delta[0] * LOOK_GAIN[0],
@@ -365,6 +523,170 @@ pub(crate) fn drive_gameplay_touch_targets(
 mod tests {
     use super::*;
     use semantic_input::TouchBounds;
+
+    #[test]
+    fn touch_crouch_tap_keeps_the_camera_and_server_stance_low_until_the_next_tap() {
+        use crate::runtime::world::{TestFloor, test_movement_frame};
+        use gameplay::movement::{
+            LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
+            LocomotionState, MovementSource, MovementTicker,
+        };
+        let mut contacts = TouchControlState::default();
+        let mut crouch = TouchCrouch::default();
+        let mut physics = LocalPhysicsController::default();
+        let spawn = [0.0, 1.0 + protocol::PLAYER_NETWORK_OFFSET, 0.0];
+        physics.reanchor_network_position(spawn, 100, true);
+        let (epoch, _) = tokio::sync::watch::channel(Default::default());
+        let mut ticker = MovementTicker::with_epoch_publisher(epoch);
+        ticker.reset(7, 100, spawn);
+        ticker.set_source(MovementSource::Physics);
+        let standing_eye = physics.render_eye_position().unwrap()[1];
+        let mut locomotion = LocomotionState::default();
+        let mut effects = LocalMovementEffectTimeline::default();
+        let mut speed = LocalMovementSpeedAuthority::default();
+        for (event, expected) in [
+            (Some(TouchPhase::Started), true),
+            (Some(TouchPhase::Moved), true),
+            (Some(TouchPhase::Ended), true),
+            (None, true),
+            (None, true),
+            (Some(TouchPhase::Started), false),
+            (Some(TouchPhase::Ended), false),
+            (None, false),
+        ] {
+            let captured = apply_touch_events(
+                &mut contacts,
+                event.into_iter().map(|phase| (10, phase, [0.9379, 0.839])),
+                |at| {
+                    stick(at).map(|region| TouchControlRegion {
+                        hit_id: touch::SNEAK,
+                        ..region
+                    })
+                },
+            )
+            .unwrap();
+            let mut frame = test_movement_frame();
+            frame.delta = Duration::from_millis(50);
+            frame.input_mode = if event.is_some() {
+                protocol::PlayerInputMode::Touch
+            } else {
+                protocol::PlayerInputMode::Mouse
+            };
+            frame.sneak = crouch.sample(Some(7), &captured.pressed).unwrap();
+            assert_eq!(frame.sneak.held, expected);
+            assert!(locomotion.advance(
+                frame,
+                &mut physics,
+                &mut ticker,
+                &mut effects,
+                &mut speed,
+                &TestFloor
+            ));
+            assert_eq!(physics.latest_sneak_sprint().unwrap().0, expected);
+            let flags = ticker.pending_snapshots().pop().unwrap().flags.bits();
+            assert_eq!(
+                flags & protocol::PlayerInputFlags::SNEAKING.bits() != 0,
+                expected
+            );
+            if event.is_none() && expected {
+                assert!(physics.render_eye_position().unwrap()[1] < standing_eye - 0.1);
+            }
+        }
+        assert!(crouch.sample(Some(7), &[touch::SNEAK]).unwrap().held);
+        assert!(crouch.sample(None, &[]).is_none());
+        assert!(!crouch.sample(Some(8), &[]).unwrap().held);
+    }
+
+    /// Delivers actual Bevy touch messages to the HUD drawn with the Duo's saved layout.
+    #[test]
+    fn touch_crouch_survives_lift_in_the_gameplay_input_system() {
+        use bevy::input::touch::touch_screen_input_system;
+        use bevy::prelude::{App, PreUpdate, Update, Vec2};
+        use client_interaction::movement::LocalPhysicsController;
+        use client_state::{PlayerRuntime, RuntimeSettings};
+        use client_ui::test_support::pack_harness;
+        let Some(mut view) = pack_harness::engine_presentation() else {
+            return;
+        };
+        let runtime = pack_harness::menu_runtime();
+        let player = PlayerRuntime(player_state::PlayerState::new(1));
+        let mut options = launcher::menu::settings_options::SettingsOptions::default();
+        let mut layout = launcher::menu::settings_options::touch_layout::TouchLayout::default();
+        layout.set_scaled("sneak", [0.9379, 0.839], 0.819);
+        layout.set_scaled("jump", [0.9378, 0.7122], 0.817);
+        options.set_touch_layout(layout);
+        view.set_chat_settings_snapshot((std::sync::Arc::new(options), None));
+        view.enable_touch_controls(true);
+        let size = [678, 466];
+        view.build(&player, &runtime, 0, size, ui::DpiScale::new(1.0).unwrap())
+            .unwrap();
+        let size_f = size.map(|v| v as f32);
+        let center = [0.9379, 0.839];
+        assert_eq!(
+            view.gameplay_touch_region(center, size_f)
+                .map(|hit| hit.hit_id),
+            Some(touch::SNEAK)
+        );
+        let mut settings = RuntimeSettings::default();
+        let mut user = settings.user_settings_update().1.clone();
+        user.gameplay.touch_toggle_sneak = true;
+        settings.replace_user_settings(user);
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position(
+            [0.0, 1.0 + protocol::PLAYER_NETWORK_OFFSET, 0.0],
+            100,
+            true,
+        );
+        let mut app = App::new();
+        app.init_resource::<Touches>()
+            .init_resource::<SemanticTouchTargets>()
+            .add_message::<TouchInput>()
+            .insert_resource(player)
+            .insert_resource(settings)
+            .insert_resource(physics)
+            .insert_resource(UiRuntimeResource(runtime))
+            .insert_resource(UiPresentationResource(view))
+            .add_systems(PreUpdate, touch_screen_input_system)
+            .add_systems(Update, drive_gameplay_touch_targets);
+        let window = app
+            .world_mut()
+            .spawn((
+                Window {
+                    resolution: (size[0], size[1]).into(),
+                    focused: true,
+                    ..Default::default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        for (phase, held) in [
+            (Some(TouchPhase::Started), true),
+            (Some(TouchPhase::Ended), true),
+            (None, true),
+            (None, true),
+            (Some(TouchPhase::Started), false),
+            (Some(TouchPhase::Ended), false),
+            (None, false),
+        ] {
+            if let Some(phase) = phase {
+                app.world_mut().write_message(TouchInput {
+                    phase,
+                    id: 42,
+                    force: None,
+                    window,
+                    position: Vec2::new(center[0] * size_f[0], center[1] * size_f[1]),
+                });
+            }
+            app.update();
+            assert_eq!(
+                app.world()
+                    .resource::<SemanticTouchTargets>()
+                    .touch_crouch
+                    .map(|p| p.held),
+                Some(held)
+            );
+        }
+    }
 
     fn stick(_: [f32; 2]) -> Option<TouchControlRegion> {
         Some(TouchControlRegion {
