@@ -94,9 +94,8 @@ pub(super) struct WorldFrame {
 }
 
 impl WorldTouches {
-    /// Classifies this frame's world fingers. A finger that is not turning stops looking, and a
-    /// holding finger's sample becomes its action. A tap acts once the pick has caught up with its
-    /// ray, keeping that ray aimed until then. `size` is the window in pixels.
+    /// Classifies this frame's world fingers. A mining finger can also turn the camera.
+    /// A tap keeps its ray aimed until the pick catches up. `size` is the window in pixels.
     pub(super) fn apply(
         &mut self,
         held: &mut [TouchContact],
@@ -119,10 +118,7 @@ impl WorldTouches {
                     ray_frames: self.ray_frames(sample.contact_id, sample.position),
                 });
             }
-            let mining_motion = sample.delta != [0.0; 2]
-                && self.holds.iter().any(|hold| {
-                    hold.contact_id == sample.contact_id && hold.action == Some(touch::ATTACK)
-                });
+            let mining_motion = sample.delta != [0.0; 2] && self.is_mining(sample.contact_id);
             self.forget_finger(sample.contact_id);
             turning || mining_motion
         });
@@ -140,21 +136,6 @@ impl WorldTouches {
                     ..tap.sample
                 });
             }
-        }
-        // An established mining hold owns the pick even if a second look finger is sampled first.
-        if frame.point.is_none()
-            && let Some(miner) = self
-                .holds
-                .iter()
-                .filter(|hold| hold.action == Some(touch::ATTACK))
-                .find_map(|hold| {
-                    held.iter().find(|sample| {
-                        sample.contact_id == hold.contact_id
-                            && sample.hit_id == Some(touch::LOOK_SURFACE)
-                    })
-                })
-        {
-            frame.point = Some(miner.position);
         }
         for sample in held
             .iter_mut()
@@ -195,7 +176,7 @@ impl WorldTouches {
                 sample.delta = [0.0; 2];
                 continue;
             }
-            match hold {
+            let action = match hold {
                 Some(hold) if hold.action.is_none() => {
                     if frame.point.is_none() {
                         frame.point = Some(hold.aim);
@@ -207,23 +188,20 @@ impl WorldTouches {
                             frame.pressed.push(action);
                         }
                     }
+                    hold.action
                 }
-                _ => {
+                hold => {
+                    let action = hold.and_then(|hold| hold.action);
                     if frame.point.is_none() {
                         frame.point = Some(sample.position);
                         self.note_ray(sample.contact_id, sample.position);
                     }
+                    action
                 }
-            }
-            if let Some(action) = self
-                .holds
-                .iter()
-                .find(|hold| hold.contact_id == sample.contact_id)
-                .and_then(|hold| hold.action)
-            {
+            };
+            if let Some(action) = action {
                 sample.hit_id = Some(action);
             }
-            // An established mining gesture can steer with fine adjustments immediately.
             if !turning && sample.hit_id != Some(touch::ATTACK) {
                 sample.delta = [0.0; 2];
             }
@@ -233,6 +211,13 @@ impl WorldTouches {
         self.holds.retain(|hold| is_held(hold.contact_id));
         self.rays.retain(|ray| is_held(ray.contact_id));
         frame
+    }
+
+    /// Whether this finger has already started breaking a block.
+    fn is_mining(&self, contact_id: u64) -> bool {
+        self.holds
+            .iter()
+            .any(|hold| hold.contact_id == contact_id && hold.action == Some(touch::ATTACK))
     }
 
     /// Forgets a cancelled finger before its id can start a new press in the same frame.
@@ -648,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn touch_drag_turns_the_view_while_mining_across_air() {
+    fn dragging_looks_only_after_the_threshold_and_ends_a_use_hold() {
         let mut world = WorldTouches::default();
         let (_, sample) = down(&mut world, [0.02, 0.0], 0, WorldTarget::Block);
         assert_eq!(sample.delta, [0.0; 2], "below the threshold");
@@ -668,32 +653,37 @@ mod tests {
         );
 
         let mut world = WorldTouches::default();
-        settle(&mut world, WorldTarget::Block);
-        down(&mut world, [0.0; 2], 400, WorldTarget::Block);
+        settle(&mut world, WorldTarget::Actor);
+        down(&mut world, [0.0; 2], 400, WorldTarget::Actor);
+        let (_, sample) = down(&mut world, [0.06, 0.0], 500, WorldTarget::Actor);
+        assert_eq!(sample.hit_id, Some(touch::LOOK_SURFACE), "the hold ended");
+    }
+
+    #[test]
+    fn mining_drag_steers_across_air_until_lift() {
+        let mut world = WorldTouches::default();
         let mut router = semantic_input::SemanticInputRouter::default();
-        for (target, at, position, delta) in [
-            (WorldTarget::Nothing, 500, [0.68, 0.37], [0.08, -0.03]),
-            (WorldTarget::Block, 600, [0.70, 0.39], [0.02, 0.02]),
+        settle(&mut world, WorldTarget::Block);
+        let (start, _) = down(&mut world, [0.; 2], 400, WorldTarget::Block);
+        assert_eq!(start.pressed, [touch::ATTACK]);
+
+        let mut previous = [0.6, 0.4];
+        for (at, position, target) in [
+            (450, [0.61, 0.41], WorldTarget::Block),
+            (500, [0.68, 0.37], WorldTarget::Nothing),
+            (550, [0.70, 0.39], WorldTarget::Block),
         ] {
+            let delta = [position[0] - previous[0], position[1] - previous[1]];
             let mut held = [TouchContact {
-                position,
+                delta,
                 activity_sequence: at,
-                ..finger(delta)
+                ..moved(position)
             }];
             let frame = world.apply(&mut held, &mut Vec::new(), ms(at), SIZE, target, None);
             assert_eq!(frame.point, Some(position));
             assert!(frame.pressed.is_empty());
-            let mut look_only = semantic_input::SemanticInputRouter::default();
-            look_only
-                .route(semantic_input::DeviceFrame {
-                    touches: vec![TouchContact {
-                        hit_id: Some(touch::LOOK_SURFACE),
-                        ..held[0].clone()
-                    }],
-                    ..Default::default()
-                })
-                .unwrap();
-            let expected = look_only.finalize().unwrap().look_delta;
+            assert_eq!(held[0].hit_id, Some(touch::ATTACK));
+            assert_eq!(held[0].delta, delta);
             router
                 .route(semantic_input::DeviceFrame {
                     touches: held.to_vec(),
@@ -702,49 +692,56 @@ mod tests {
                 .unwrap();
             let snapshot = router.finalize().unwrap();
             assert!(snapshot.phases[semantic_input::Action::Attack as usize].held);
-            assert_ne!(expected, [0.; 2]);
-            assert_eq!(snapshot.look_delta, expected);
+            assert_ne!(snapshot.look_delta, [0.; 2]);
+            previous = position;
         }
-        up(&mut world, 650, WorldTarget::Block);
-        assert_eq!(
-            idle(&mut world, 700, WorldTarget::Block),
-            WorldFrame::default()
+
+        let mut lifted = vec![TouchContact {
+            activity_sequence: 600,
+            delta: [0.01, 0.0],
+            ..moved([0.71, 0.39])
+        }];
+        let end = world.apply(
+            &mut [],
+            &mut lifted,
+            ms(600),
+            SIZE,
+            WorldTarget::Block,
+            None,
         );
+        assert_eq!(end, WorldFrame::default());
+        router
+            .route(semantic_input::DeviceFrame {
+                touches: lifted,
+                ..Default::default()
+            })
+            .unwrap();
+        let snapshot = router.finalize().unwrap();
+        assert!(!snapshot.phases[semantic_input::Action::Attack as usize].held);
+        assert_ne!(snapshot.look_delta, [0.; 2]);
     }
 
     #[test]
-    fn a_mining_finger_keeps_aim_on_its_current_position_during_drift_and_multitouch() {
+    fn lifting_a_stationary_mining_finger_routes_its_final_motion_as_look() {
         let mut world = WorldTouches::default();
         settle(&mut world, WorldTarget::Block);
         down(&mut world, [0.; 2], 400, WorldTarget::Block);
-        let mut last_x = 0.6;
-        for (at, position) in [(425, [0.61, 0.4]), (450, [0.62, 0.4]), (475, [0.615, 0.4])] {
-            let mut fingers = [
-                TouchContact {
-                    contact_id: 2,
-                    ..moved([0.2, 0.3])
-                },
-                TouchContact {
-                    delta: [position[0] - last_x, 0.0],
-                    ..moved(position)
-                },
-            ];
-            let frame = world.apply(
-                &mut fingers,
-                &mut Vec::new(),
-                ms(at),
-                SIZE,
-                WorldTarget::Block,
-                None,
-            );
-            assert_eq!(frame.point, Some(position));
-            assert_eq!(fingers[1].hit_id, Some(touch::ATTACK));
-            assert_eq!(fingers[1].delta, [position[0] - last_x, 0.0]);
-            last_x = position[0];
-            assert!(frame.pressed.is_empty());
-        }
-        up(&mut world, 500, WorldTarget::Block);
-        assert!(idle(&mut world, 550, WorldTarget::Block).point.is_none());
+        let mut lifted = vec![TouchContact {
+            delta: [0.01, 0.0],
+            ..moved([0.61, 0.4])
+        }];
+        let end = world.apply(
+            &mut [],
+            &mut lifted,
+            ms(450),
+            SIZE,
+            WorldTarget::Block,
+            None,
+        );
+        assert_eq!(end, WorldFrame::default());
+        assert_eq!(lifted.len(), 1);
+        assert_eq!(lifted[0].hit_id, Some(touch::LOOK_SURFACE));
+        assert_eq!(lifted[0].delta, [0.01, 0.0]);
     }
 
     /// Vertical travel counts in screen widths, so a tall screen does not turn sooner.
