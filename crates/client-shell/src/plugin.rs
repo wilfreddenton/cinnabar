@@ -64,13 +64,7 @@ impl Plugin for ClientShellPlugin {
             );
         crate::mobile_input::configure(app);
         #[cfg(target_os = "ios")]
-        {
-            crate::ios_scene::configure(app);
-            app.add_systems(
-                bevy::prelude::PreUpdate,
-                crate::platform_text::update_ios_keyboard_inset,
-            );
-        }
+        crate::ios_scene::configure(app);
         crate::discord_presence::configure(app);
         fullscreen::recovery::configure(app);
     }
