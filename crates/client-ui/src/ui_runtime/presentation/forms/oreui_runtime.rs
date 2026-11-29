@@ -603,6 +603,7 @@ impl UiPresentationRuntime {
             .into_iter()
             .map(|mut spot| {
                 spot.bounds = self.window_rect(spot.bounds)?;
+                spot.viewport.bounds = self.window_rect(spot.viewport.bounds)?;
                 spot.left += self.oreui_origin()[0];
                 Ok(spot)
             })

@@ -71,8 +71,9 @@ resolution, so a heavy pack is GPU-bound on a phone; its lower quality profiles 
 ## Controls
 
 The same on-screen touch controls as on Android: the stick moves, dragging elsewhere turns,
-and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu text fields
-and chat ask iOS for its on-screen keyboard; nothing yet moves a field the keyboard covers. A Bluetooth
+and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu fields and chat use the iOS text editor while focused. Touch and hold to select, cut,
+copy or paste. The interface moves above the docked keyboard. Tapping outside a menu field
+dismisses the keyboard. In chat, Return submits and tapping the background keeps an unsent draft. A Bluetooth
 keyboard and mouse work only as far as winit's UIKit backend delivers their input.
 
 ## Not supported
@@ -80,4 +81,4 @@ keyboard and mouse work only as far as winit's UIKit backend delivers their inpu
 - Local worlds, mods and anything that needs JIT or a second process.
 - Preparing assets on the device: inject them with `add-assets.py` before sideloading.
 - The crash monitor and native crash dumps; Rust panics still write crash folders.
-- Clipboard and opening links. Sign in with the device code on another device.
+- Opening links. Sign in with the device code on another device.

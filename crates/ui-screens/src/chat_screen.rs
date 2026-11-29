@@ -74,6 +74,8 @@ struct LinkGeneration {
 /// The chat screen's cached layout and last frame's input geometry.
 #[derive(Default)]
 pub struct ChatScreen {
+    pub platform_editor: bool,
+    pub edit_viewport: Option<ui_engine::caret::EditViewport>,
     submissions: Vec<String>,
     links: Vec<String>,
     extension_events: Vec<String>,
@@ -195,9 +197,10 @@ impl ChatScreen {
             }),
             clocks: Some(input.clocks),
             view: Some(&view),
-            edit: Some(ui_engine::engine::host_edit::Feedback::from_chat(
-                input.editor,
-            )),
+            edit: Some(
+                ui_engine::engine::host_edit::Feedback::from_chat(input.editor)
+                    .with_platform_editor(self.platform_editor),
+            ),
             ..ScreenArt::default()
         };
         let screen = &mut self.screen;
@@ -218,6 +221,7 @@ impl ChatScreen {
         self.hits.clear();
         self.submissions.clear();
         self.hover_hits.clear();
+        self.edit_viewport = None;
         self.edit_box = None;
         let Some(drawn) = drawn else {
             return Ok(());
@@ -294,6 +298,11 @@ impl ChatScreen {
                 if !self.settings.open && !region.key.contains(MESSAGES_VIEW) {
                     self.edit_box = Some(region.key.clone());
                     if let Some(bounds) = window_rect(region, drawn.scale, drawn.origin) {
+                        self.edit_viewport = drawn
+                            .edit_texts
+                            .iter()
+                            .find(|edit| edit.key == region.key)
+                            .map(|edit| edit.viewport(bounds, metrics));
                         self.hits
                             .push((ChatHit::TextInput, bounds, region.key.clone()));
                     }
@@ -406,6 +415,7 @@ impl ChatScreen {
 
     /// Forget the open chat's scroll and hover once the screen closes.
     pub fn close(&mut self) {
+        self.edit_viewport = None;
         self.open = false;
         self.history_bounds = None;
         self.settings.open = false;

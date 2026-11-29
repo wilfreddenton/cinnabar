@@ -13,6 +13,7 @@ use ui_engine::caret::{TextSpot, nearest_boundary};
 /// The caret's blink clock and where the last menu frame drew each box's text.
 #[derive(Default)]
 pub(super) struct MenuCaretState {
+    platform_field: Option<MenuField>,
     blink: CaretBlink,
     spots: Vec<TextSpot<MenuField>>,
 }
@@ -40,6 +41,24 @@ impl CaretBlink {
 }
 
 impl UiPresentationRuntime {
+    pub fn menu_edit_viewport(&self, field: MenuField) -> Option<ui_engine::caret::EditViewport> {
+        self.screens
+            .menu_caret
+            .spots
+            .iter()
+            .rev()
+            .find(|spot| spot.field == field)
+            .map(|spot| spot.viewport)
+    }
+
+    pub fn set_platform_text_editor(&mut self, field: Option<MenuField>, chat: bool) -> bool {
+        let changed = self.screens.menu_caret.platform_field != field
+            || self.screens.chat.platform_editor != chat;
+        self.screens.menu_caret.platform_field = field;
+        self.screens.chat.platform_editor = chat;
+        changed
+    }
+
     /// Window-logical IME anchor below the last painted text field.
     pub fn menu_ime_position(&self, field: MenuField) -> Option<[f32; 2]> {
         self.screens
@@ -56,6 +75,7 @@ impl UiPresentationRuntime {
     pub(super) fn begin_menu_caret(&mut self, view: &mut MenuView) {
         let now = self.clock.seconds();
         let state = &mut self.screens.menu_caret;
+        view.platform_text_editor = view.field.is_some() && view.field == state.platform_field;
         state.spots.clear();
         let shown = state.blink.shown(view.caret.revision, now);
         if view.field.is_some() {

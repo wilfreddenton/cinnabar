@@ -86,6 +86,8 @@ build="$(xcrun vtool -show-build "$app/$executable" | awk '$1 == "platform" || $
 
 # The resource root mirrors .local/; see runtime.json's resource_dir for the names iOS forbids.
 stage_shared_resources "$app/$(pin resource_dir)"
+# UIKit uses the same open typeface as the game-drawn menu fields.
+cp assets/fonts/CinnanglesSeven.ttf "$app/$(pin resource_dir)/fonts/"
 
 sed -e "s|@EXECUTABLE@|$executable|g" -e "s|@BUNDLE_ID@|$(pin bundle_id)|g" \
     -e "s|@PRODUCT_NAME@|$product|g" -e "s|@VERSION@|$version|g" \

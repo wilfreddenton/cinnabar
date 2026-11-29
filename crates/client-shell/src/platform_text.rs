@@ -42,6 +42,37 @@ pub(crate) fn show_keyboard_requests(
     }
 }
 
+/// Reads the keyboard guide from the rendered view on UIKit's main thread before UI layout.
+#[cfg(target_os = "ios")]
+pub(crate) fn update_ios_keyboard_inset(
+    windows: Query<(&Window, &bevy::window::RawHandleWrapper), With<bevy::window::PrimaryWindow>>,
+    presentation: Option<ResMut<crate::ui_resources::UiPresentationResource>>,
+    _main_thread: NonSendMarker,
+) {
+    use winit::raw_window_handle::RawWindowHandle;
+    unsafe extern "C" {
+        fn cinnabar_keyboard_overlap(view: *mut objc2_ui_kit::UIView) -> f64;
+    }
+    let Some(mut presentation) = presentation else {
+        return;
+    };
+    let bottom = windows
+        .single()
+        .ok()
+        .and_then(|(window, handle)| {
+            let RawWindowHandle::UiKit(native) = handle.get_window_handle() else {
+                return None;
+            };
+            // The handle is borrowed from the live primary window. The native fraction makes this
+            // independent of Retina scale and of Bevy's logical scale override.
+            let fraction = unsafe { cinnabar_keyboard_overlap(native.ui_view.as_ptr().cast()) };
+            Some(fraction as f32 * window.height())
+        })
+        .unwrap_or_default();
+    let safe = SafeArea::new(0.0, 0.0, 0.0, bottom).unwrap_or(SafeArea::ZERO);
+    crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
+}
+
 /// Cutout and keyboard obstructions in logical pixels; desktop windows resize themselves.
 pub fn safe_area_insets(dpi: DpiScale) -> SafeArea {
     #[cfg(target_os = "android")]

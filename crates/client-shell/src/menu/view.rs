@@ -39,6 +39,7 @@ impl MenuRuntime {
             server_tab: self.server_tab,
             profile_tab: self.profile_tab,
             dialog: self.dialog,
+            platform_text_editor: false,
             field: self.field,
             friend_query: self.friend_query.as_str().to_owned(),
             settings_query: self.settings_query.as_str().to_owned(),

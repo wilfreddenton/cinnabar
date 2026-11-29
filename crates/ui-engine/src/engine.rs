@@ -794,7 +794,7 @@ impl Canvas<'_> {
         let opacity = drawn.opacity;
         if self
             .edit
-            .is_some_and(|edit| edit.placeholder == Some(node.key.as_str()))
+            .is_some_and(|edit| edit.placeholder == Some(node.key.as_str()) || (edit.feedback.platform_editor && edit.text == node.key))
             || drawn.hidden
             || clip[2] <= clip[0]
             || clip[3] <= clip[1]

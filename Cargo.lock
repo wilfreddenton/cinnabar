@@ -2697,6 +2697,7 @@ dependencies = [
  "bevy",
  "block2 0.6.2",
  "bridge",
+ "cc",
  "chunk-pipeline",
  "client-session",
  "client-state",

@@ -89,3 +89,6 @@ zip = { version = "7", default-features = false, features = ["deflate-flate2-zli
 
 [lints]
 workspace = true
+
+[build-dependencies]
+cc = "1"

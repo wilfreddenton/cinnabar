@@ -22,6 +22,8 @@ mod focus;
 mod home_promo_tests;
 pub mod inbox;
 mod input;
+#[cfg(target_os = "ios")]
+pub(crate) use input::ios_editing;
 mod invite;
 mod join_requests;
 mod realm_leave;
@@ -111,6 +113,8 @@ pub struct MenuRuntime {
     caret_revision: u64,
     /// Explicit editor activations request the keyboard again after platform dismissal.
     field_activation: u64,
+    #[cfg(target_os = "ios")]
+    edit_menu_request: Option<(MenuField, ui::UiPoint)>,
     /// Screens opened on the way here; back returns to the one below.
     history: json_ui::ScreenNav<MenuScreen>,
     navigation_focus: navigation::NavigationFocus,

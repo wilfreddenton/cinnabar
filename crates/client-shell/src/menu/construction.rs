@@ -112,6 +112,8 @@ impl MenuRuntime {
             field: initial.field,
             caret_revision: 0,
             field_activation: 0,
+            #[cfg(target_os = "ios")]
+            edit_menu_request: None,
             history: {
                 let mut history = json_ui::ScreenNav::default();
                 history.reset(initial.screen);

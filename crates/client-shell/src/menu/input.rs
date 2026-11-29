@@ -9,6 +9,8 @@ mod modifiers;
 use modifiers::MenuModifiers;
 pub(super) mod fields;
 mod ime;
+#[cfg(target_os = "ios")]
+pub(crate) mod ios_editing;
 pub use ime::drive_window_ime;
 mod preview;
 mod remapping;

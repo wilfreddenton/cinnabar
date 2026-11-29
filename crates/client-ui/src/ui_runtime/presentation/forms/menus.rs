@@ -269,7 +269,10 @@ impl UiPresentationRuntime {
                 launcher::menu::MenuField::Name
                 | launcher::menu::MenuField::Address
                 | launcher::menu::MenuField::Port,
-            ) => Some(engine::host_edit::Feedback::new(view.caret.selection)),
+            ) => Some(
+                engine::host_edit::Feedback::new(view.caret.selection)
+                    .with_platform_editor(view.platform_text_editor),
+            ),
             _ => None,
         };
         let rollback = (nodes.len(), *next);
@@ -634,6 +637,7 @@ fn text_spot(
         .iter()
         .find(|text| text.key == region.key)?;
     Some(TextSpot {
+        viewport: text.viewport(bounds, metrics),
         layout: None,
         field,
         bounds,

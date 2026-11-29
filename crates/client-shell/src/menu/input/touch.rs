@@ -173,6 +173,19 @@ pub(super) fn drive(
             }
             capture.touch_press = None;
         } else if let Some(touch) = touches.get_pressed(id) {
+            // The first hold started in a game-drawn field before UIKit owned the touch.
+            #[cfg(target_os = "ios")]
+            if now - capture.touch_press_sound.started >= 0.5
+                && let Some(field) = action.text_field()
+                && presentation.hit_test_menu(start) == Some(action)
+            {
+                focus_touch(menu, presentation, action, start, native_settings);
+                press(menu, action, capture.touch_press_sound.tapped());
+                menu.edit_menu_request = Some((field, start));
+                menu.pressed = None;
+                capture.touch_press = None;
+                return Some((start, field));
+            }
             if presentation.menu_sounds_follow_oreui() && capture.touch_press_sound.rested(now) {
                 presentation.play_menu_press_sound(action);
             }

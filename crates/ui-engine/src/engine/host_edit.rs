@@ -4,19 +4,29 @@ use super::ScreenArt;
 
 #[derive(Clone, Copy)]
 pub struct Feedback {
+    pub(super) platform_editor: bool,
     pub(super) selection: Option<[usize; 2]>,
 }
 
 impl Feedback {
     pub fn from_chat(editor: &ui::ChatEditor) -> Self {
         Self {
+            platform_editor: false,
             selection: editor.selection().map(|range| [range.start, range.end]),
         }
     }
 
+    pub fn with_platform_editor(mut self, active: bool) -> Self {
+        self.platform_editor = active;
+        self
+    }
+
     /// A host editor's selection as byte offsets; its own caret state owns blink and placement.
     pub fn new(selection: Option<[usize; 2]>) -> Self {
-        Self { selection }
+        Self {
+            selection,
+            platform_editor: false,
+        }
     }
 }
 

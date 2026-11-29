@@ -473,6 +473,8 @@ pub struct MenuView {
     pub server_tab: MenuServerTab,
     pub profile_tab: super::ProfileTab,
     pub dialog: Option<MenuDialog>,
+    /// The platform draws the focused text, caret and selection.
+    pub platform_text_editor: bool,
     pub field: Option<MenuField>,
     /// The focused field's caret.
     pub caret: MenuCaret,
@@ -772,6 +774,7 @@ impl MenuView {
             friend_query: String::new(),
             settings_query: String::new(),
             storage_query: String::new(),
+            platform_text_editor: false,
             field: None,
             caret: MenuCaret {
                 shown: true,

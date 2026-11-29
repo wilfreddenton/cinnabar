@@ -87,7 +87,8 @@ pub fn drive_window_ime(
             .is_some_and(|runtime| runtime.chat_focused()),
         CHAT_PLATFORM_KEYBOARD,
     );
-    let enabled = owner.is_some();
+    // The UIKit field owns its input session while editing on iOS.
+    let enabled = owner.is_some() && !cfg!(target_os = "ios");
     let mod_editor = presentation.as_ref().is_some_and(|presentation| {
         presentation.mod_ui().mod_panel_field_focused() || presentation.mod_ui().mod_text_focused()
     });
@@ -182,10 +183,11 @@ mod tests {
                 .resource_mut::<MenuRuntime>()
                 .focus_field(field);
             app.update();
-            assert!(
+            assert_eq!(
                 app.world()
                     .resource::<crate::platform_text::KeyboardRequests>()
-                    .requested(window)
+                    .requested(window),
+                !cfg!(target_os = "ios")
             );
             // The platform hides its keyboard while Window.ime_enabled remains true.
             app.world_mut()
@@ -196,7 +198,10 @@ mod tests {
                     .resource::<crate::platform_text::KeyboardRequests>()
                     .requested(window)
             );
-            assert!(app.world().get::<Window>(window).unwrap().ime_enabled);
+            assert_eq!(
+                app.world().get::<Window>(window).unwrap().ime_enabled,
+                !cfg!(target_os = "ios")
+            );
         }
     }
 
@@ -222,7 +227,10 @@ mod tests {
             ))
             .id();
         app.update();
-        assert!(app.world().get::<Window>(window).unwrap().ime_enabled);
+        assert_eq!(
+            app.world().get::<Window>(window).unwrap().ime_enabled,
+            !cfg!(target_os = "ios")
+        );
         app.world_mut().write_message(Ime::Commit {
             window,
             value: "Player 日本".into(),
@@ -257,7 +265,10 @@ mod tests {
         app.world_mut()
             .remove_resource::<client_state::ConsentInput>();
         app.update();
-        assert!(app.world().get::<Window>(window).unwrap().ime_enabled);
+        assert_eq!(
+            app.world().get::<Window>(window).unwrap().ime_enabled,
+            !cfg!(target_os = "ios")
+        );
         app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
         app.world_mut().write_message(Ime::Commit {
             window,
@@ -273,7 +284,10 @@ mod tests {
         );
         app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
         app.update();
-        assert!(app.world().get::<Window>(window).unwrap().ime_enabled);
+        assert_eq!(
+            app.world().get::<Window>(window).unwrap().ime_enabled,
+            !cfg!(target_os = "ios")
+        );
         app.world_mut().resource_mut::<MenuRuntime>().show_home();
         app.update();
         assert!(!app.world().get::<Window>(window).unwrap().ime_enabled);
@@ -320,13 +334,13 @@ mod tests {
         app.update();
         assert_eq!(
             app.world().get::<Window>(window).unwrap().ime_enabled,
-            CHAT_PLATFORM_KEYBOARD
+            CHAT_PLATFORM_KEYBOARD && !cfg!(target_os = "ios")
         );
         assert_eq!(
             app.world()
                 .resource::<crate::platform_text::KeyboardRequests>()
                 .requested(window),
-            CHAT_PLATFORM_KEYBOARD
+            CHAT_PLATFORM_KEYBOARD && !cfg!(target_os = "ios")
         );
         app.world_mut()
             .resource_mut::<UiRuntimeResource>()

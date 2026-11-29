@@ -102,6 +102,22 @@ impl ChatEditor {
         self.move_to(cursor, false);
     }
 
+    /// Adopt an editor snapshot with selection endpoints in UTF-8 bytes.
+    pub fn set_platform_text(&mut self, value: &str, start: usize, end: usize) -> bool {
+        if value.len() > self.maximum_bytes
+            || value.chars().any(char::is_control)
+            || start > end
+            || !value.is_char_boundary(start)
+            || !value.is_char_boundary(end)
+        {
+            return false;
+        }
+        self.set_text(value);
+        self.place_cursor(start);
+        self.move_to(end, true);
+        true
+    }
+
     pub fn insert(&mut self, value: &str) -> Result<(), ChatEditorError> {
         let selection = self.selection();
         let removed = selection.as_ref().map_or(0, core::ops::Range::len);
@@ -978,5 +994,25 @@ impl ChatStore {
             })
             .collect::<Vec<_>>()
             .into_boxed_slice()
+    }
+}
+
+#[cfg(test)]
+mod platform_text_tests {
+    use super::*;
+
+    #[test]
+    fn unicode_selection_and_invalid_snapshots_preserve_the_draft() {
+        let mut editor = ChatEditor::new(8).unwrap();
+        assert!(editor.set_platform_text("A🦀日", 1, 5));
+        assert_eq!(editor.selection(), Some(1..5));
+        for (value, start, end) in [("A🦀日", 2, 5), ("A🦀日B", 0, 0), ("A\nB", 0, 0)] {
+            assert!(!editor.set_platform_text(value, start, end));
+            assert_eq!(editor.as_str(), "A🦀日");
+            assert_eq!(editor.selection(), Some(1..5));
+        }
+        assert!(editor.set_platform_text("A日", 1, 1));
+        assert_eq!(editor.cursor_byte(), 1);
+        assert!(editor.selection().is_none());
     }
 }

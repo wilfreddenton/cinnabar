@@ -710,25 +710,27 @@ fn field(
     if focused {
         line.reveal_caret(caret, viewport);
     }
-    let clip = canvas.begin_clip([left, b[1], left + width, b[3]])?;
-    canvas.placed_text_typing(
-        shown,
-        line.layout.clone(),
-        line.at,
-        viewport,
-        color,
-        insertion,
-    )?;
-    let [top, bottom] = line.vertical;
-    if focused && let Some(selection) = view.caret.selection {
-        let edges = selection.map(|byte| line.at[0] + line.caret(byte));
-        canvas.invert([edges[0], top, edges[1], bottom])?;
+    if !(focused && view.platform_text_editor) {
+        let clip = canvas.begin_clip([left, b[1], left + width, b[3]])?;
+        canvas.placed_text_typing(
+            shown,
+            line.layout.clone(),
+            line.at,
+            viewport,
+            color,
+            insertion,
+        )?;
+        let [top, bottom] = line.vertical;
+        if focused && let Some(selection) = view.caret.selection {
+            let edges = selection.map(|byte| line.at[0] + line.caret(byte));
+            canvas.invert([edges[0], top, edges[1], bottom])?;
+        }
+        if focused && view.caret.shown && view.caret.selection.is_none() {
+            let caret_x = line.at[0] + caret;
+            canvas.fill([caret_x, top, caret_x + edge, bottom], FIELD_CARET)?;
+        }
+        canvas.end_clip(clip);
     }
-    if focused && view.caret.shown && view.caret.selection.is_none() {
-        let caret_x = line.at[0] + caret;
-        canvas.fill([caret_x, top, caret_x + edge, bottom], FIELD_CARET)?;
-    }
-    canvas.end_clip(clip);
     if motion.focus > 0.0 {
         let ring = if focused { 0.0 } else { canvas.r(0.4) };
         canvas.frame(
@@ -750,7 +752,19 @@ fn field(
         let request = canvas.text_request(value, 65536 * 64, BODY)?;
         let factor = request.scale.get() / metrics.scale.get();
         let letter_spacing_64 = request.wrap.letter_spacing_64;
+        let text_left = left.clamp(bounds.min().x(), bounds.max().x());
+        let text_right = viewport[2].clamp(text_left, bounds.max().x());
         canvas.spots.push(TextSpot {
+            viewport: ui_engine::caret::EditViewport {
+                bounds: ui::UiRect::new(
+                    ui::UiPoint::new(text_left, bounds.min().y()).map_err(PaintError::Geometry)?,
+                    ui::UiPoint::new(text_right, bounds.max().y()).map_err(PaintError::Geometry)?,
+                )
+                .map_err(PaintError::Geometry)?,
+                point_size: canvas.r(BODY.size),
+                letter_spacing: letter_spacing_64 as f32 / 64.0,
+                oreui_font: true,
+            },
             layout: (!line.placeholder).then(|| line.layout.clone()),
             field,
             bounds,

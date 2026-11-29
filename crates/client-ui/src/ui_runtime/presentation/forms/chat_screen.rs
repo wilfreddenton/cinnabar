@@ -13,6 +13,10 @@ use ui_engine::text_metrics::TextMetrics;
 use ui_screens::chat_screen::{ChatHit, ChatInput};
 
 impl UiPresentationRuntime {
+    pub fn chat_edit_viewport(&self) -> Option<ui_engine::caret::EditViewport> {
+        self.screens.chat.edit_viewport
+    }
+
     /// Draw the open chat; `Ok(false)` when the engine is not loaded.
     pub(in super::super) fn append_chat_screen(
         &mut self,

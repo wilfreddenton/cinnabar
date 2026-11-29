@@ -42,6 +42,23 @@ pub struct EditText {
     pub font: Option<String>,
 }
 
+impl EditText {
+    pub fn viewport(
+        &self,
+        bounds: ui::UiRect,
+        metrics: crate::text_metrics::TextMetrics,
+    ) -> crate::caret::EditViewport {
+        let left = self.left.clamp(bounds.min().x(), bounds.max().x());
+        let min = UiPoint::new(left, bounds.min().y()).expect("finite edit origin");
+        crate::caret::EditViewport {
+            bounds: ui::UiRect::new(min, bounds.max()).expect("left edge inside field"),
+            point_size: self.scale * metrics.scale.get() * assets::FONT_RASTER_EM_PIXELS as f32,
+            letter_spacing: 0.0,
+            oreui_font: false,
+        }
+    }
+}
+
 impl EngineFrame {
     pub fn to_virtual(&self, point: UiPoint) -> [f64; 2] {
         [

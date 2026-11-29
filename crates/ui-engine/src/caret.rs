@@ -39,9 +39,19 @@ pub fn nearest_boundary(text: &str, x: f32, mut width: impl FnMut(&str) -> f32) 
     bounds[low]
 }
 
+/// Logical viewport and font metrics for a platform editor over the painted field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EditViewport {
+    pub bounds: UiRect,
+    pub point_size: f32,
+    pub letter_spacing: f32,
+    pub oreui_font: bool,
+}
+
 /// Where a text box draws its text, to place a pressed caret by character.
 pub struct TextSpot<F> {
     /// The exact painted layout, when the control retains editable text geometry.
+    pub viewport: EditViewport,
     pub layout: Option<std::sync::Arc<ui::TextLayout>>,
     pub field: F,
     /// The box's press area, window-logical px.
