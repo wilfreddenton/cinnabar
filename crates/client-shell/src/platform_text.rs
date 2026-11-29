@@ -67,8 +67,21 @@ pub(crate) fn update_ios_safe_area(
                 return None;
             }
             let edges = crate::ios_scene::safe_area_insets()?;
+            let guide = view.keyboardLayoutGuide();
+            if guide.usesBottomSafeArea() {
+                guide.setUsesBottomSafeArea(false);
+            }
+            let frame = guide.layoutFrame();
+            // A floating keyboard leaves the bottom of the game accessible.
+            let bottom = if !frame.is_empty() && frame.max().y >= bounds.max().y - 1.0 {
+                edges
+                    .bottom
+                    .max(bounds.max().y - frame.min().y.max(bounds.min().y))
+            } else {
+                edges.bottom
+            };
             Some(ios_logical_safe_area(
-                [edges.left, edges.top, edges.right, edges.bottom],
+                [edges.left, edges.top, edges.right, bottom],
                 [
                     window.width() / bounds.size.width as f32,
                     window.height() / bounds.size.height as f32,
