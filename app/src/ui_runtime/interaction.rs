@@ -207,9 +207,10 @@ fn route_press(
         if !runtime.inventory_open() {
             let chat = binding_mouse_button(menu, BindingId::Chat, button);
             if chat || binding_mouse_button(menu, BindingId::Command, button) {
-                runtime.open_chat(player_runtime);
-                if !chat {
-                    let _ = runtime.insert_chat_text("/");
+                if chat {
+                    runtime.open_chat(player_runtime);
+                } else {
+                    runtime.open_command_chat(player_runtime);
                 }
                 return (PressRoute::Binding, false);
             }
@@ -492,8 +493,7 @@ pub(crate) fn drive_chat_keyboard_input(
             && mouse_bindings
             && binding_mouse(menu.as_deref(), BindingId::Command, &mouse_buttons)
         {
-            runtime.open_chat(&mut player_runtime);
-            let _ = runtime.insert_chat_text("/");
+            runtime.open_command_chat(&mut player_runtime);
             consumed_gameplay = true;
         }
     }
@@ -691,8 +691,7 @@ pub(crate) fn drive_chat_keyboard_input(
                     runtime.open_chat(&mut player_runtime);
                 }
                 _ if chat_modifiers::command_key(menu.as_deref(), input) => {
-                    runtime.open_chat(&mut player_runtime);
-                    let _ = runtime.insert_chat_text("/");
+                    runtime.open_command_chat(&mut player_runtime);
                 }
                 _ => {}
             }
@@ -728,8 +727,7 @@ pub(crate) fn drive_chat_keyboard_input(
                     consumed_gameplay = true;
                 }
                 _ if chat_modifiers::command_key(menu.as_deref(), input) => {
-                    runtime.open_chat(&mut player_runtime);
-                    let _ = runtime.insert_chat_text("/");
+                    runtime.open_command_chat(&mut player_runtime);
                     consumed_gameplay = true;
                 }
                 _ => {}
@@ -792,7 +790,11 @@ pub(crate) fn drive_chat_keyboard_input(
                     continue;
                 }
                 let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
-                chat_modifiers::submit_line(&mut runtime, now_millis, cfg!(target_os = "ios"));
+                chat_modifiers::submit_line(
+                    &mut runtime,
+                    now_millis,
+                    cfg!(any(target_os = "android", target_os = "ios")),
+                );
             }
             key if is_chat_edit_shortcut(&held) && chat_modifiers::is_word_edit(key) => {
                 runtime
