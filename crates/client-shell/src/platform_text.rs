@@ -42,6 +42,55 @@ pub(crate) fn show_keyboard_requests(
     }
 }
 
+/// Publishes the primary view's safe area on UIKit's main thread before layout.
+#[cfg(target_os = "ios")]
+pub(crate) fn update_ios_safe_area(
+    windows: Query<(&Window, &bevy::window::RawHandleWrapper), With<bevy::window::PrimaryWindow>>,
+    presentation: Option<ResMut<crate::ui_resources::UiPresentationResource>>,
+    _main_thread: NonSendMarker,
+) {
+    use winit::raw_window_handle::RawWindowHandle;
+    let Some(mut presentation) = presentation else {
+        return;
+    };
+    let safe = windows
+        .single()
+        .ok()
+        .and_then(|(window, handle)| {
+            let RawWindowHandle::UiKit(native) = handle.get_window_handle() else {
+                return None;
+            };
+            // SAFETY: the primary window owns this view, accessed on UIKit's main thread.
+            let view = unsafe { native.ui_view.cast::<objc2_ui_kit::UIView>().as_ref() };
+            let bounds = view.bounds();
+            if bounds.is_empty() || view.window().is_none() {
+                return None;
+            }
+            let edges = view.safeAreaInsets();
+            Some(ios_logical_safe_area(
+                [edges.left, edges.top, edges.right, edges.bottom],
+                [
+                    window.width() / bounds.size.width as f32,
+                    window.height() / bounds.size.height as f32,
+                ],
+            ))
+        })
+        .unwrap_or(SafeArea::ZERO);
+    crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
+}
+
+/// Converts UIView points into the logical coordinates used for menu drawing and hit tests.
+#[cfg(any(target_os = "ios", test))]
+fn ios_logical_safe_area([left, top, right, bottom]: [f64; 4], [x, y]: [f32; 2]) -> SafeArea {
+    SafeArea::new(
+        left as f32 * x,
+        top as f32 * y,
+        right as f32 * x,
+        bottom as f32 * y,
+    )
+    .unwrap_or(SafeArea::ZERO)
+}
+
 /// Cutout and keyboard obstructions in logical pixels; desktop windows resize themselves.
 pub fn safe_area_insets(dpi: DpiScale) -> SafeArea {
     #[cfg(target_os = "android")]
@@ -112,6 +161,15 @@ mod android {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ios_view_insets_follow_each_axis_into_menu_coordinates() {
+        let safe = ios_logical_safe_area([50.0, 4.0, 12.0, 21.0], [0.5, 2.0]);
+        assert_eq!(
+            [safe.left(), safe.top(), safe.right(), safe.bottom()],
+            [25.0, 8.0, 6.0, 42.0]
+        );
+    }
 
     #[test]
     fn cutout_insets_follow_rotation_and_window_dpi() {
