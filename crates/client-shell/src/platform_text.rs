@@ -66,7 +66,7 @@ pub(crate) fn update_ios_safe_area(
             if bounds.is_empty() || view.window().is_none() {
                 return None;
             }
-            let edges = view.safeAreaInsets();
+            let edges = crate::ios_scene::safe_area_insets()?;
             Some(ios_logical_safe_area(
                 [edges.left, edges.top, edges.right, edges.bottom],
                 [
