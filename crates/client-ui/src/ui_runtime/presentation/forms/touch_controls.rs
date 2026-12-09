@@ -48,6 +48,9 @@ pub(in super::super) struct TouchControls {
     enabled: bool,
     mode: TouchControlMode,
     utilities_open: bool,
+    sprint_latched: bool,
+    sneak_latched: bool,
+    drop_progress: Option<(u8, f32)>,
     debug_toggle_pending: bool,
     editor: Option<mod_ui::HudEditor>,
     /// Geometry last installed in the editor, independent of ordinary HUD paints.
@@ -132,6 +135,17 @@ impl UiPresentationRuntime {
 
     pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) {
         self.screens.touch.contacts = contacts;
+    }
+
+    /// Retains movement toggle intent for rendering independent of physical contacts.
+    pub fn set_touch_button_latches(&mut self, sprint: bool, sneak: bool) {
+        self.screens.touch.sprint_latched = sprint;
+        self.screens.touch.sneak_latched = sneak;
+    }
+
+    /// Shows hold-to-drop progress on the same HUD cell used for hit testing.
+    pub fn set_touch_drop_progress(&mut self, progress: Option<(u8, f32)>) {
+        self.screens.touch.drop_progress = progress;
     }
 
     /// The control under a normalized `position` in a `window` of logical pixels: a hotbar slot,
@@ -253,7 +267,16 @@ impl UiPresentationRuntime {
                 .contacts
                 .iter()
                 .any(|contact| contact.hit_id == Some(id));
-            data.set_global(format!("#touch_{name}_pressed"), Scalar::Bool(held));
+            let latched = state.editor.is_none()
+                && match id {
+                    touch::SPRINT => state.sprint_latched,
+                    touch::SNEAK => state.sneak_latched,
+                    _ => false,
+                };
+            data.set_global(
+                format!("#touch_{name}_pressed"),
+                Scalar::Bool(held || latched),
+            );
         }
         for (slot, button) in state.mod_buttons.iter().enumerate() {
             data.set_global(
@@ -349,6 +372,43 @@ impl UiPresentationRuntime {
                 &view,
             )
         })?;
+        if let Some((slot, fraction)) = state.drop_progress
+            && state.editor.is_none()
+            && !state.utilities_open
+            && let Some(frame) = &state.hud
+            && let Some(hit) = frame.hits.iter().find(|hit| {
+                hit.collection.as_deref() == Some("hotbar_items")
+                    && hit.collection_index == Some(usize::from(slot))
+            })
+            && let Some(([left, top], [right, bottom])) = window_bounds(frame, hit)
+        {
+            let height = (bottom - top) * 0.13;
+            let inset = height / 2.0;
+            let bar = |fill: f32| {
+                super::super::rect(
+                    left + inset,
+                    bottom - inset - height,
+                    left + inset + (right - left - 2.0 * inset) * fill,
+                    bottom - inset,
+                )
+            };
+            super::fallback::solid(
+                paint.nodes,
+                paint.next,
+                paint.solid_page,
+                bar(1.0)?,
+                [20, 20, 20, 225],
+            );
+            if fraction > 0.0 {
+                super::fallback::solid(
+                    paint.nodes,
+                    paint.next,
+                    paint.solid_page,
+                    bar(fraction)?,
+                    [94, 220, 74, 255],
+                );
+            }
+        }
         state.knob = state.frame.as_ref().and_then(|frame| {
             let knob = frame.hits.iter().find(|hit| hit.name == "knob")?;
             Some((knob.key.clone(), [knob.rect.w, knob.rect.h]))
@@ -467,6 +527,18 @@ fn region_bounds(
     window: [f32; 2],
     hit_id: u16,
 ) -> Option<TouchControlRegion> {
+    let (min, max) = window_bounds(frame, region)?;
+    let normalized = |[x, y]: [f32; 2]| [x / window[0], y / window[1]];
+    Some(TouchControlRegion {
+        hit_id,
+        bounds: TouchBounds {
+            min: normalized(min),
+            max: normalized(max),
+        },
+    })
+}
+
+fn window_bounds(frame: &EngineFrame, region: &HitRegion) -> Option<([f32; 2], [f32; 2])> {
     // A resized control's rect is in layout coordinates; its clip is already where it draws.
     let rect = &region.rect;
     let corners = [[rect.x, rect.y], [rect.x + rect.w, rect.y + rect.h]]
@@ -482,19 +554,13 @@ fn region_bounds(
     if left >= right || top >= bottom {
         return None;
     }
-    let normalized = |x: f64, y: f64| {
+    let window = |x: f64, y: f64| {
         [
-            (frame.origin[0] + x as f32 * frame.scale) / window[0],
-            (frame.origin[1] + y as f32 * frame.scale) / window[1],
+            frame.origin[0] + x as f32 * frame.scale,
+            frame.origin[1] + y as f32 * frame.scale,
         ]
     };
-    Some(TouchControlRegion {
-        hit_id,
-        bounds: TouchBounds {
-            min: normalized(left, top),
-            max: normalized(right, bottom),
-        },
-    })
+    Some((window(left, top), window(right, bottom)))
 }
 
 /// Only permanent controls and mod buttons participate in saved placement and the editor.

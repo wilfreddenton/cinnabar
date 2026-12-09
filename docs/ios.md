@@ -70,6 +70,8 @@ resolution, so a heavy pack is GPU-bound on a phone; its lower quality profiles 
 
 ## Controls
 
+Web links, including Microsoft sign-in, open through the system's default handler.
+
 The same on-screen touch controls as on Android: the stick moves, dragging elsewhere turns,
 and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu fields and chat
 use the space above the docked keyboard. Tap outside a field to dismiss the keyboard. In chat,
@@ -83,4 +85,4 @@ only as far as winit's UIKit backend delivers their input.
 - Local worlds, mods and anything that needs JIT or a second process.
 - Preparing assets on the device: inject them with `add-assets.py` before sideloading.
 - The crash monitor and native crash dumps; Rust panics still write crash folders.
-- Clipboard and opening links. Sign in with the device code on another device.
+- Clipboard.

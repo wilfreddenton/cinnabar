@@ -115,7 +115,19 @@ impl LocalPhysicsController {
             // once the player is grounded again. Keep the edge of a press made in
             // an earlier render frame and still held, but never inject the
             // repeated edge while airborne or during the jump-delay window.
-            input.jumping = physical_jump_held || self.jump_pulse_pending;
+            let jump_pulse = self.jump_pulse_pending
+                || (context.touch_auto_jump
+                    && !physical_jump_held
+                    && !input.sneaking
+                    && !input.immobile
+                    && !context.mode_intent.spectator
+                    && context.mode_intent.ride.is_none()
+                    && !context.input_locks.blocks(protocol::ClientInputLock::Jump)
+                    && self.modes.mode().is_walking()
+                    && !self.last_environment.in_water
+                    && !self.last_environment.in_lava
+                    && super::super::auto_jump::approaching_ledge(state, &input, world));
+            input.jumping = physical_jump_held || jump_pulse;
             // A Normal-mode MovePlayer ease steps before travel; rendering eases from the
             // position this tick started at.
             let movement_lerp = self.movement_lerp;
@@ -142,7 +154,7 @@ impl LocalPhysicsController {
                 && grounded_before_tick
                 && state.jump_delay == 0
                 && !self.jump_edge_pending;
-            input.jump_pressed = self.jump_edge_pending || self.jump_pulse_pending || jump_repeated;
+            input.jump_pressed = self.jump_edge_pending || jump_pulse || jump_repeated;
             input.effects = effects.snapshot();
             self.boosts.apply(state.tick + 1, &mut input.effects);
             input.sprinting = sprint_request;
@@ -178,7 +190,7 @@ impl LocalPhysicsController {
                 liquid_attach_height: self.eye_offset.height(1.0),
                 liquid_contact_height: input.liquid_contact_height,
                 jump_edge: self.jump_edge_pending,
-                jump_down: context.input.jump.held || self.jump_pulse_pending,
+                jump_down: context.input.jump.held || jump_pulse,
                 spinning: state.spin_attack_ticks.is_some(),
             };
             self.anchor_state.prepare_tick(
@@ -383,8 +395,8 @@ impl LocalPhysicsController {
                         processed.jump_arc_active = false;
                     }
                     self.processed_jump_arc_active = processed.jump_arc_active;
-                    tick_input.jump.held |= self.jump_pulse_pending;
-                    tick_input.jump.pressed |= self.jump_pulse_pending;
+                    tick_input.jump.held |= jump_pulse;
+                    tick_input.jump.pressed |= jump_pulse;
                     tick_input.jump.released |= self.jump_pulse_held && !tick_input.jump.held;
                     frame.samples.push(PhysicsMovementSample {
                         tick: state.tick,
@@ -454,7 +466,7 @@ impl LocalPhysicsController {
                         self.riptide_pending = None;
                     }
                     self.input_edges = Default::default();
-                    self.jump_pulse_held = self.jump_pulse_pending;
+                    self.jump_pulse_held = jump_pulse;
                     self.jump_pulse_pending = false;
                     input.jump_pressed = false;
                 }

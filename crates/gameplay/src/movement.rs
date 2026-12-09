@@ -987,6 +987,7 @@ mod zeqa_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use teleport_ack::TELEPORT_ACK_ADMITTED_TICK_BUDGET;
 
+mod auto_jump;
 mod frame;
 pub use frame::{
     LocomotionState, PhysicsFrameHold, PhysicsFrameInput, SeatedInteractions, frame_simulates_tick,

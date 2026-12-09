@@ -506,6 +506,23 @@ fn always_sprint_defaults_off_and_persists_into_runtime_settings() {
 }
 
 #[test]
+fn touch_button_modes_persist_independently() {
+    for (sprint, sneak) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        let mut settings = SettingsOptions::default();
+        assert!(!settings.user_settings().gameplay.touch_auto_jump);
+        settings.set(index("touch_auto_jump"), 1);
+        settings.set(index("touch_toggle_sprint"), sprint);
+        settings.set(index("touch_toggle_sneak"), sneak);
+        let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        let gameplay = loaded.user_settings().gameplay;
+        assert!(gameplay.touch_auto_jump);
+        assert_eq!(gameplay.touch_toggle_sprint, sprint != 0);
+        assert_eq!(gameplay.touch_toggle_sneak, sneak != 0);
+        assert!(!gameplay.toggle_sprint && !gameplay.toggle_sneak);
+    }
+}
+
+#[test]
 fn vsync_defaults_and_saved_toggle_values_survive_loading() {
     use render_api::VsyncMode;
     assert_eq!(

@@ -293,6 +293,11 @@ pub struct GameplaySettings {
     pub always_sprint: bool,
     /// Sneak key toggles a persistent sneak instead of requiring hold.
     pub toggle_sneak: bool,
+    /// On-screen movement buttons can each latch independently.
+    pub touch_toggle_sprint: bool,
+    pub touch_toggle_sneak: bool,
+    /// Jump onto a reachable ledge while walking with touch controls.
+    pub touch_auto_jump: bool,
     /// How touch controls move and interact.
     pub touch_control_mode: semantic_input::TouchControlMode,
 }

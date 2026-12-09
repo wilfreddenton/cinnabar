@@ -363,3 +363,72 @@ fn held_utility_choice_paints_pressed_feedback() {
         );
     }
 }
+
+#[test]
+fn relocated_touch_toggles_hit_and_keep_the_pressed_art_after_lift() {
+    let Some(mut p) = pack_harness::engine_presentation() else {
+        return;
+    };
+    let mut layout = launcher::menu::settings_options::touch_layout::TouchLayout::default();
+    layout.set_scaled("sprint", [0.8521, 0.8375], 0.808);
+    layout.set_scaled("sneak", [0.9379, 0.8390], 0.819);
+    layout.set_scaled("jump", [0.9378, 0.7122], 0.817);
+    let mut settings = launcher::menu::settings_options::SettingsOptions::default();
+    settings.set_touch_layout(layout);
+    p.set_chat_settings_snapshot((Arc::new(settings), None));
+    p.enable_touch_controls(true);
+    let player = player_state::PlayerState::new(1);
+    let runtime = pack_harness::menu_runtime();
+    let size = [678, 466];
+    let window = size.map(|v| v as f32);
+    for button in [touch::SNEAK, touch::SPRINT] {
+        p.set_touch_contacts(Vec::new());
+        p.set_touch_button_latches(false, false);
+        let idle = paint(&mut p, &player, &runtime, size);
+        let frame = p.screens.touch.frame.as_ref().unwrap();
+        let hit = frame
+            .hits
+            .iter()
+            .find(|hit| control_id(hit.pressed.as_deref()) == Some(button))
+            .unwrap();
+        let (min, max) = window_bounds(frame, hit).unwrap();
+        let center = [0, 1].map(|i| (min[i] + max[i]) / (2.0 * window[i]));
+        assert_eq!(
+            p.gameplay_touch_region(center, window).unwrap().hit_id,
+            button
+        );
+        p.set_touch_contacts(vec![TouchContact {
+            contact_id: 1,
+            activity_sequence: 0,
+            position: center,
+            delta: [0.; 2],
+            hit_id: Some(button),
+        }]);
+        let held = paint(&mut p, &player, &runtime, size);
+        p.set_touch_contacts(Vec::new());
+        p.set_touch_button_latches(button == touch::SPRINT, button == touch::SNEAK);
+        let latched = paint(&mut p, &player, &runtime, size);
+        let sprites = |nodes: &[UiNode]| {
+            nodes
+                .iter()
+                .filter_map(|node| match node.visual() {
+                    ui::UiVisual::Sprite {
+                        texture_page, uv, ..
+                    } if node.bounds().contains(
+                        UiPoint::new(center[0] * window[0], center[1] * window[1]).unwrap(),
+                    ) =>
+                    {
+                        Some((*texture_page, *uv))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_ne!(
+            sprites(&idle),
+            sprites(&held),
+            "button {button} has distinct pressed art"
+        );
+        assert_eq!(sprites(&held), sprites(&latched));
+    }
+}

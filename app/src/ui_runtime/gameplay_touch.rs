@@ -19,6 +19,7 @@ use client_shell::{
     ui_resources::{UiPresentationResource, UiRuntimeResource},
 };
 
+mod hotbar;
 pub(crate) mod world_gestures;
 use world_gestures::{WorldTarget, WorldTouches};
 
@@ -134,10 +135,47 @@ fn apply_touch_events(
     Ok(frame)
 }
 
+/// Turns actual button-down events into one held action for the normal crouch path.
+#[derive(Default)]
+struct TouchCrouch {
+    session: Option<u64>,
+    held: bool,
+}
+
+impl TouchCrouch {
+    fn sample(
+        &mut self,
+        session: Option<u64>,
+        presses: &[u16],
+    ) -> Option<semantic_input::ActionPhase> {
+        if self.session != session {
+            self.held = false;
+            self.session = session;
+        }
+        session?;
+        let was_held = self.held;
+        for &button in presses {
+            if button == touch::SNEAK {
+                self.held = !self.held;
+            }
+        }
+        Some(semantic_input::ActionPhase {
+            pressed: !was_held && self.held,
+            held: self.held,
+            released: was_held && !self.held,
+        })
+    }
+}
+
 /// What world touches read and publish.
 #[derive(SystemParam)]
 pub(crate) struct WorldTouchContext<'w, 's> {
     touches: Local<'s, WorldTouches>,
+    crouch: Local<'s, TouchCrouch>,
+    settings: Option<Res<'w, client_state::RuntimeSettings>>,
+    physics: Option<Res<'w, client_interaction::movement::LocalPhysicsController>>,
+    hotbar: Local<'s, Option<hotbar::Hold>>,
+    locomotion: Option<Res<'w, client_interaction::movement::LocomotionState>>,
     melee: Option<Res<'w, crate::melee::MeleeTarget>>,
     time: Option<Res<'w, Time<Real>>>,
     point: Option<ResMut<'w, FreeformPickPoint>>,
@@ -196,6 +234,8 @@ pub(crate) fn drive_gameplay_touch_targets(
     let Some(mut presentation) = presentation.filter(|view| view.touch_controls_enabled()) else {
         state.clear();
         world_touches.forget();
+        *world_touches.crouch = TouchCrouch::default();
+        *world_touches.hotbar = None;
         return;
     };
     let gameplay = match (player.as_deref(), windows.single()) {
@@ -208,6 +248,10 @@ pub(crate) fn drive_gameplay_touch_targets(
     let (Some(window), Some(mut player)) = (gameplay, player) else {
         state.clear();
         world_touches.forget();
+        *world_touches.crouch = TouchCrouch::default();
+        *world_touches.hotbar = None;
+        presentation.set_touch_drop_progress(None);
+        presentation.set_touch_button_latches(false, false);
         presentation.set_touch_contacts(Vec::new());
         presentation.close_touch_utilities();
         return;
@@ -244,7 +288,7 @@ pub(crate) fn drive_gameplay_touch_targets(
         pressed,
         mod_taps,
         cancelled,
-    } = match apply_touch_events(&mut state, events, |position| {
+    } = match apply_touch_events(&mut state, events.clone(), |position| {
         presentation.gameplay_touch_region(position, size)
     }) {
         Ok(frame) => frame,
@@ -291,10 +335,95 @@ pub(crate) fn drive_gameplay_touch_targets(
             }
             state.clear();
             world_touches.forget();
+            *world_touches.crouch = TouchCrouch::default();
+            *world_touches.hotbar = None;
+            presentation.set_touch_drop_progress(None);
+            presentation.set_touch_button_latches(false, false);
             presentation.set_touch_contacts(Vec::new());
             return;
         }
     };
+    let now = world_touches
+        .time
+        .as_ref()
+        .map_or(Duration::ZERO, |time| time.elapsed());
+    let ledger = ui.inventory_ledger(&player);
+    let session = ui.session_id();
+    let hold = &mut *world_touches.hotbar;
+    let mut progress = None;
+    if mod_buttons_covered {
+        *hold = None;
+    } else {
+        for (id, phase, position) in events {
+            let owns = hold.as_ref().is_some_and(|active| active.owns(id));
+            if phase != TouchPhase::Started && !owns {
+                continue;
+            }
+            let slot = || {
+                presentation
+                    .gameplay_touch_region(position, size)
+                    .map(|region| region.hit_id)
+                    .filter(|id| (touch::HOTBAR_1..=touch::HOTBAR_9).contains(id))
+                    .map(|id| (id - touch::HOTBAR_1) as u8)
+            };
+            match phase {
+                TouchPhase::Started => {
+                    if let Some(slot) = slot() {
+                        *hold = hotbar::Hold::begin(
+                            id,
+                            slot,
+                            ledger.displayed_stack(slot),
+                            session,
+                            now,
+                        );
+                    } else if owns {
+                        *hold = None;
+                    }
+                }
+                TouchPhase::Moved if slot() == hold.as_ref().map(|active| active.slot()) => {}
+                _ => *hold = None,
+            }
+        }
+        if let Some(active) = hold.as_ref() {
+            let slot = active.slot();
+            match active.progress(ledger.displayed_stack(slot), session, now) {
+                Some(1.0) => {
+                    if player.selected_hotbar_slot() == Some(slot) {
+                        targets.hotbar_stack_drop = Some(slot);
+                    }
+                    *hold = None;
+                }
+                Some(fraction) => progress = Some((slot, fraction)),
+                None => *hold = None,
+            }
+        }
+    }
+    presentation.set_touch_drop_progress(progress);
+    let toggle_crouch = !mod_buttons_covered
+        && world_touches.settings.as_ref().is_some_and(|settings| {
+            settings
+                .user_settings_update()
+                .1
+                .gameplay
+                .touch_toggle_sneak
+        })
+        && world_touches.physics.as_ref().is_some_and(|physics| {
+            physics.is_active()
+                && !matches!(
+                    physics.mode(),
+                    sim::MovementMode::Flying | sim::MovementMode::Riding
+                )
+        })
+        && !player
+            .facts
+            .input_locks()
+            .blocks(protocol::ClientInputLock::Sneak)
+        && !world
+            .as_ref()
+            .is_some_and(|world| world.dimension_transfer.active() || world.respawn.input_held());
+    targets.touch_crouch = world_touches
+        .crouch
+        .sample(toggle_crouch.then_some(session), &pressed);
     for hit_id in pressed {
         targets.press(hit_id);
     }
@@ -315,9 +444,30 @@ pub(crate) fn drive_gameplay_touch_targets(
         for id in cancelled {
             world_touches.touches.cancel(id);
         }
+        let food = world
+            .as_ref()
+            .and_then(|world| world.stream.as_ref())
+            .and_then(|stream| {
+                let item = player.selected_stack()?.network_id;
+                let profile = stream.authority().item_use_profile(item);
+                if profile.consumption != assets::item_use::ItemConsumption::Eat {
+                    return None;
+                }
+                Some(world_gestures::Food {
+                    slot: player.selected_hotbar_slot()?,
+                    item,
+                    ready: client_interaction::item_use::selection::needs_met(
+                        &player,
+                        stream,
+                        &ui,
+                        profile.requirement,
+                    ),
+                })
+            });
         let frame = world_touches
             .touches
-            .apply(&mut held, &mut lifted, now, size, target);
+            .apply(&mut held, &mut lifted, now, size, target, food);
+        targets.food_hold = frame.food_hold;
         for hit_id in frame.pressed {
             targets.press(hit_id);
         }
@@ -328,6 +478,14 @@ pub(crate) fn drive_gameplay_touch_targets(
     } else {
         world_touches.forget();
     }
+    let (sprint, sneak) = world_touches
+        .locomotion
+        .as_ref()
+        .map_or((false, false), |state| state.touch_button_latches());
+    presentation.set_touch_button_latches(
+        sprint,
+        targets.touch_crouch.map_or(sneak, |phase| phase.held),
+    );
     presentation.set_touch_contacts(held.clone());
     let look_scaled = |sample: TouchContact| {
         if matches!(sample.hit_id, Some(touch::LOOK_SURFACE | touch::ATTACK)) {
@@ -362,348 +520,4 @@ pub(crate) fn drive_gameplay_touch_targets(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use semantic_input::TouchBounds;
-
-    fn stick(_: [f32; 2]) -> Option<TouchControlRegion> {
-        Some(TouchControlRegion {
-            hit_id: touch::JOYSTICK,
-            bounds: TouchBounds {
-                min: [0.0; 2],
-                max: [1.0; 2],
-            },
-        })
-    }
-
-    /// A cancellation is reported even when the id presses again in the same frame.
-    #[test]
-    fn a_cancelled_id_that_presses_again_is_reported() {
-        let mut state = TouchControlState::default();
-        let at = [0.5, 0.5];
-        apply_touch_events(&mut state, [(3, TouchPhase::Started, at)], stick).unwrap();
-        let frame = apply_touch_events(
-            &mut state,
-            [(3, TouchPhase::Canceled, at), (3, TouchPhase::Started, at)],
-            stick,
-        )
-        .unwrap();
-        assert_eq!(frame.cancelled, [3]);
-        assert_eq!(state.sample().len(), 1);
-    }
-
-    /// Android may end a finger and reuse its id for a new press before the next update.
-    #[test]
-    fn a_reused_touch_id_keeps_its_new_contact() {
-        let mut state = TouchControlState::default();
-        let at = [0.5, 0.5];
-        apply_touch_events(&mut state, [(3, TouchPhase::Started, at)], stick).unwrap();
-        let lifted = apply_touch_events(
-            &mut state,
-            [(3, TouchPhase::Ended, at), (3, TouchPhase::Started, at)],
-            stick,
-        )
-        .unwrap()
-        .lifted;
-        assert_eq!(lifted.len(), 1);
-        let held = state.sample();
-        assert_eq!(held.len(), 1);
-        assert_eq!(
-            (held[0].contact_id, held[0].hit_id),
-            (3, Some(touch::JOYSTICK))
-        );
-    }
-
-    /// A reused id that lifts twice in one frame yields one sample, so the routed frame stays
-    /// valid and other fingers keep moving the player.
-    #[test]
-    fn a_reused_id_lifting_twice_still_routes_other_fingers() {
-        use semantic_input::{DeviceFrame, SemanticInputRouter};
-
-        let controls = |position: [f32; 2]| {
-            let (hit_id, min, max) = if position[0] < 0.5 {
-                (touch::JOYSTICK, [0.0, 0.0], [0.5, 1.0])
-            } else {
-                (touch::JUMP, [0.5, 0.0], [1.0, 1.0])
-            };
-            Some(TouchControlRegion {
-                hit_id,
-                bounds: TouchBounds { min, max },
-            })
-        };
-        let jump = [0.75, 0.5];
-        let mut state = TouchControlState::default();
-        apply_touch_events(
-            &mut state,
-            [
-                (9, TouchPhase::Started, [0.25, 0.5]),
-                (3, TouchPhase::Started, jump),
-            ],
-            controls,
-        )
-        .unwrap();
-        let lifted = apply_touch_events(
-            &mut state,
-            [
-                (3, TouchPhase::Ended, jump),
-                (3, TouchPhase::Started, jump),
-                (3, TouchPhase::Ended, jump),
-                (9, TouchPhase::Moved, [0.25, 0.0]),
-            ],
-            controls,
-        )
-        .unwrap()
-        .lifted;
-        assert_eq!(lifted.len(), 1);
-        let mut touches = state.sample();
-        touches.extend(lifted);
-        // Production stamps activity before routing; the router rejects sequence zero.
-        for (sequence, touch) in touches.iter_mut().enumerate() {
-            touch.activity_sequence = sequence as u64 + 1;
-        }
-        let mut router = SemanticInputRouter::default();
-        router
-            .route(DeviceFrame {
-                touches,
-                ..DeviceFrame::default()
-            })
-            .unwrap();
-        assert!(router.finalize().unwrap().movement[1] > 0.0);
-    }
-
-    /// A Use tap that starts and lifts within one frame still reports its press, which opens a
-    /// held book.
-    #[test]
-    fn a_tap_within_one_frame_reports_its_press() {
-        let mut state = TouchControlState::default();
-        let use_button = |_| {
-            Some(TouchControlRegion {
-                hit_id: touch::USE,
-                bounds: TouchBounds {
-                    min: [0.0; 2],
-                    max: [1.0; 2],
-                },
-            })
-        };
-        let frame = apply_touch_events(
-            &mut state,
-            [
-                (4, TouchPhase::Started, [0.5; 2]),
-                (4, TouchPhase::Ended, [0.5; 2]),
-            ],
-            use_button,
-        )
-        .unwrap();
-        assert_eq!(frame.pressed, [touch::USE]);
-        assert_eq!(frame.lifted.len(), 1);
-        let mut targets = SemanticTouchTargets::default();
-        targets.press(touch::USE);
-        assert!(targets.pressed(touch::USE) && !targets.pressed(touch::ATTACK));
-        targets.release_all();
-        assert!(!targets.pressed(touch::USE));
-    }
-
-    /// Screen-opening touches stop processing before a later contact can drive gameplay.
-    #[test]
-    fn screen_controls_open_instead_of_capturing() {
-        for hit_id in [
-            touch::MENU,
-            touch::INVENTORY,
-            touch::CHAT,
-            touch::UTILITIES,
-            touch::DISMISS_UTILITIES,
-        ] {
-            let mut state = TouchControlState::default();
-            let screen = |_| {
-                Some(TouchControlRegion {
-                    hit_id,
-                    bounds: TouchBounds {
-                        min: [0.0; 2],
-                        max: [1.0; 2],
-                    },
-                })
-            };
-            assert_eq!(
-                apply_touch_events(
-                    &mut state,
-                    [
-                        (1, TouchPhase::Started, [0.5; 2]),
-                        (2, TouchPhase::Started, [0.8; 2]),
-                    ],
-                    screen
-                ),
-                Err(hit_id)
-            );
-            assert!(state.sample().is_empty());
-        }
-    }
-
-    #[test]
-    fn utility_choices_hold_until_release_and_cancel_outside_or_on_focus_loss() {
-        for hit_id in [touch::EMOTE, touch::DEBUG_OVERLAY, touch::PLAYER_LIST] {
-            let region = |position: [f32; 2]| {
-                (position[0] < 0.5).then_some(TouchControlRegion {
-                    hit_id,
-                    bounds: TouchBounds {
-                        min: [0.; 2],
-                        max: [0.5, 1.],
-                    },
-                })
-            };
-            let mut state = TouchControlState::default();
-            let at = [0.25, 0.5];
-            let frame =
-                apply_touch_events(&mut state, [(1, TouchPhase::Started, at)], region).unwrap();
-            assert!(frame.pressed.is_empty());
-            assert_eq!(state.sample()[0].hit_id, Some(hit_id));
-            assert_eq!(
-                apply_touch_events(&mut state, [(1, TouchPhase::Ended, at)], region),
-                Err(hit_id)
-            );
-            assert!(
-                apply_touch_events(&mut state, [(1, TouchPhase::Ended, at)], region)
-                    .unwrap()
-                    .lifted
-                    .is_empty()
-            );
-            for phase in [TouchPhase::Ended, TouchPhase::Canceled] {
-                apply_touch_events(&mut state, [(1, TouchPhase::Started, at)], region).unwrap();
-                assert!(
-                    apply_touch_events(&mut state, [(1, phase, [0.75, 0.5])], region)
-                        .unwrap()
-                        .lifted
-                        .is_empty()
-                );
-                assert!(state.sample().is_empty());
-            }
-            apply_touch_events(&mut state, [(1, TouchPhase::Started, at)], region).unwrap();
-            state.clear();
-            assert!(
-                apply_touch_events(&mut state, [(1, TouchPhase::Ended, at)], region)
-                    .unwrap()
-                    .lifted
-                    .is_empty()
-            );
-        }
-    }
-
-    /// A mod button completes on release inside it without interrupting other fingers, and
-    /// never becomes a gameplay press.
-    #[test]
-    fn mod_buttons_tap_on_release_inside_and_keep_other_fingers() {
-        let button = touch::mod_button(0).unwrap();
-        let controls = |position: [f32; 2]| {
-            let (hit_id, min, max) = if position[0] < 0.5 {
-                (touch::JOYSTICK, [0.0, 0.0], [0.5, 1.0])
-            } else if position[1] < 0.5 {
-                (button, [0.5, 0.0], [1.0, 0.5])
-            } else {
-                return None;
-            };
-            Some(TouchControlRegion {
-                hit_id,
-                bounds: TouchBounds { min, max },
-            })
-        };
-        let stick = [0.25, 0.5];
-        let inside = [0.75, 0.25];
-        let mut state = TouchControlState::default();
-        let frame = apply_touch_events(
-            &mut state,
-            [
-                (1, TouchPhase::Started, stick),
-                (2, TouchPhase::Started, inside),
-            ],
-            controls,
-        )
-        .unwrap();
-        // The stick is a gameplay press; the mod button is not.
-        assert_eq!(frame.pressed, [touch::JOYSTICK]);
-        assert!(frame.mod_taps.is_empty());
-        assert!(state.sample().iter().any(|c| c.hit_id == Some(button)));
-        let frame =
-            apply_touch_events(&mut state, [(2, TouchPhase::Ended, inside)], controls).unwrap();
-        assert_eq!(frame.mod_taps, [button]);
-        assert!(frame.lifted.is_empty());
-        assert_eq!(state.sample().len(), 1);
-        assert_eq!(state.sample()[0].hit_id, Some(touch::JOYSTICK));
-
-        apply_touch_events(&mut state, [(3, TouchPhase::Started, inside)], controls).unwrap();
-        let outside =
-            apply_touch_events(&mut state, [(3, TouchPhase::Ended, [0.75, 0.75])], controls)
-                .unwrap();
-        assert!(outside.mod_taps.is_empty() && outside.lifted.is_empty());
-    }
-
-    /// Releasing over a mod button cannot transfer a gesture from its original control.
-    #[test]
-    fn mod_buttons_do_not_take_touches_started_elsewhere() {
-        let button = touch::mod_button(0).unwrap();
-        let other = touch::mod_button(1).unwrap();
-        let controls = |position: [f32; 2]| {
-            let (hit_id, min, max) = if position[0] < 0.25 {
-                (touch::JOYSTICK, [0., 0.], [0.25, 1.])
-            } else if position[0] < 0.5 {
-                (other, [0.25, 0.], [0.5, 1.])
-            } else if position[0] < 0.75 {
-                return None;
-            } else {
-                (button, [0.75, 0.], [1., 1.])
-            };
-            Some(TouchControlRegion {
-                hit_id,
-                bounds: TouchBounds { min, max },
-            })
-        };
-        for start in [[0.125, 0.5], [0.375, 0.5], [0.625, 0.5]] {
-            let mut state = TouchControlState::default();
-            apply_touch_events(&mut state, [(1, TouchPhase::Started, start)], controls).unwrap();
-            let frame = apply_touch_events(
-                &mut state,
-                [
-                    (1, TouchPhase::Moved, [0.875, 0.5]),
-                    (1, TouchPhase::Ended, [0.875, 0.5]),
-                ],
-                controls,
-            )
-            .unwrap();
-            assert!(frame.mod_taps.is_empty());
-        }
-    }
-
-    /// A finger held on a mod button is cancelled when the buttons change, while other fingers
-    /// keep their controls.
-    #[test]
-    fn changed_mod_buttons_cancel_their_held_fingers() {
-        let button = touch::mod_button(0).unwrap();
-        let controls = |position: [f32; 2]| {
-            let (hit_id, min, max) = if position[0] < 0.5 {
-                (touch::JOYSTICK, [0.0, 0.0], [0.5, 1.0])
-            } else {
-                (button, [0.5, 0.0], [1.0, 1.0])
-            };
-            Some(TouchControlRegion {
-                hit_id,
-                bounds: TouchBounds { min, max },
-            })
-        };
-        let inside = [0.75, 0.5];
-        let mut state = TouchControlState::default();
-        apply_touch_events(
-            &mut state,
-            [
-                (1, TouchPhase::Started, [0.25, 0.5]),
-                (2, TouchPhase::Started, inside),
-            ],
-            controls,
-        )
-        .unwrap();
-        cancel_mod_button_contacts(&mut state);
-        let held = state.sample();
-        assert_eq!(held.len(), 1);
-        assert_eq!(held[0].hit_id, Some(touch::JOYSTICK));
-        let lifted =
-            apply_touch_events(&mut state, [(2, TouchPhase::Ended, inside)], controls).unwrap();
-        assert!(lifted.mod_taps.is_empty());
-    }
-}
+mod tests;

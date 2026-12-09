@@ -46,6 +46,7 @@ use gameplay::block_use::{LocalUse, RepeatClock, UseSurroundings, placement_cell
 
 #[derive(SystemParam)]
 pub(crate) struct BlockUseContext<'w, 's> {
+    touch: Option<Res<'w, crate::semantic_controls::SemanticTouchTargets>>,
     input: Res<'w, SemanticInputSnapshot>,
     ordered: Option<Res<'w, crate::ordered_interactions::InteractionRuntime>>,
     frame: Res<'w, bevy::diagnostic::FrameCount>,

@@ -28,7 +28,7 @@ pub(super) fn apply_committed_input_locks(
 mod matrix;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use gameplay::movement::PhysicsSampleContext;
     use protocol::ClientInputLock;
@@ -36,7 +36,7 @@ mod tests {
     use std::time::Duration;
 
     /// Supplies a live frame for retaining movement requests independently of transport.
-    pub(super) fn movement_frame() -> gameplay::movement::PhysicsFrameInput {
+    pub(crate) fn movement_frame() -> gameplay::movement::PhysicsFrameInput {
         gameplay::movement::PhysicsFrameInput {
             delta: Duration::from_millis(10),
             now: Duration::from_secs(1),
@@ -57,6 +57,7 @@ mod tests {
             sneak: Default::default(),
             toggle_sprint: false,
             always_sprint: false,
+            touch_auto_jump: false,
             toggle_sneak: false,
             facts: Default::default(),
             item_use_modifier: None,
@@ -101,7 +102,7 @@ mod tests {
         assert_eq!(attempts, 2);
     }
 
-    pub(super) struct Floor;
+    pub(crate) struct Floor;
 
     impl sim::CollisionWorld for Floor {
         /// Supplies loaded ground so retained requests can produce a real takeoff.

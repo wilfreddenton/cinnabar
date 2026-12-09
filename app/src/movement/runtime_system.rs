@@ -33,6 +33,7 @@ use client_interaction::movement::LocomotionState;
 /// system parameter.
 #[derive(SystemParam)]
 pub(crate) struct MovementSettings<'w> {
+    touch: Option<Res<'w, crate::semantic_controls::SemanticTouchTargets>>,
     camera: Option<Res<'w, CameraSettingsAuthority>>,
     settings: Option<Res<'w, RuntimeSettings>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -113,6 +114,15 @@ pub(crate) fn advance_local_physics(
         .mods
         .as_deref()
         .map_or(gameplay, |mods| mods.apply(gameplay));
+    let touch_crouch = settings
+        .touch
+        .as_ref()
+        .and_then(|touch| touch.touch_crouch)
+        .filter(|phase| {
+            active
+                && !input.movement_is_resolved()
+                && (input_mode == PlayerInputMode::Touch || phase.held || phase.released)
+        });
     let mut frame = gameplay::movement::PhysicsFrameInput {
         delta: time.delta(),
         now: time.elapsed(),
@@ -143,10 +153,12 @@ pub(crate) fn advance_local_physics(
         input_mode,
         jump: input.phase(Action::Jump),
         sprint: input.phase(Action::Sprint),
-        sneak: input.phase(Action::Sneak),
-        toggle_sprint: gameplay.toggle_sprint,
+        sneak: touch_crouch.unwrap_or_else(|| input.phase(Action::Sneak)),
+        toggle_sprint: gameplay.toggle_sprint
+            || (input_mode == PlayerInputMode::Touch && gameplay.touch_toggle_sprint),
         always_sprint: gameplay.always_sprint && input_mode == PlayerInputMode::Mouse,
-        toggle_sneak: gameplay.toggle_sneak,
+        touch_auto_jump: gameplay.touch_auto_jump,
+        toggle_sneak: touch_crouch.is_none() && gameplay.toggle_sneak,
         facts,
         item_use_modifier: interaction
             .item_use

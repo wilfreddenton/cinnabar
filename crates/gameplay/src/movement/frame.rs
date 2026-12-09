@@ -70,6 +70,7 @@ pub struct PhysicsFrameInput {
     pub toggle_sprint: bool,
     pub always_sprint: bool,
     pub toggle_sneak: bool,
+    pub touch_auto_jump: bool,
     pub facts: LocalMovementFacts,
     pub item_use_modifier: Option<f64>,
     pub hold: Option<PhysicsFrameHold>,
@@ -122,6 +123,15 @@ pub struct SeatedInteractions {
 }
 
 impl LocomotionState {
+    /// Sprint and sneak button artwork follows the same toggle intent used by physics.
+    pub fn touch_button_latches(&self) -> (bool, bool) {
+        if self.input_mode == protocol::PlayerInputMode::Touch {
+            self.controls.latched_buttons()
+        } else {
+            (false, false)
+        }
+    }
+
     /// Revokes retained mode requests and dismounts, including their triggering category.
     pub fn revoke_input_requests(&mut self, locks: protocol::ClientInputLocks) {
         self.controls.revoke_input_requests(locks);
@@ -467,6 +477,10 @@ impl LocomotionState {
                 delta,
                 input,
                 PhysicsSampleContext {
+                    touch_auto_jump: frame.touch_auto_jump
+                        && active
+                        && !frame.input_authority_released
+                        && input_mode == protocol::PlayerInputMode::Touch,
                     movement_speed_attribute,
                     pitch: frame.pitch,
                     head_yaw,

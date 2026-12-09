@@ -24,6 +24,22 @@ impl ScrollTween {
         }
     }
 
+    /// A cubic ease-out has initial slope 3. Choose the destination and duration
+    /// to preserve the release speed, including when an edge shortens the coast.
+    pub fn from_swipe(offset: f32, speed: f32, max: f32, seconds: f64) -> Option<Self> {
+        if speed.abs() < 20.0 {
+            return None;
+        }
+        let target = (offset + speed * 0.24).clamp(0.0, max);
+        let duration = f64::from(3.0 * (target - offset) / speed);
+        (duration > 0.0).then_some(Self {
+            from: offset,
+            target,
+            started: seconds,
+            duration,
+        })
+    }
+
     pub fn sample(&self, seconds: f64) -> f32 {
         let t = ((seconds - self.started) / self.duration).clamp(0.0, 1.0) as f32;
         self.from + (self.target - self.from) * (1.0 - (1.0 - t).powi(3))
