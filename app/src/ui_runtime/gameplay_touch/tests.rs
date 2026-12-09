@@ -78,7 +78,7 @@ fn touch_crouch_tap_keeps_the_camera_and_server_stance_low_until_the_next_tap() 
 #[test]
 fn touch_crouch_survives_lift_in_the_gameplay_input_system() {
     use bevy::input::touch::touch_screen_input_system;
-    use bevy::prelude::{App, PreUpdate, Update, Vec2};
+    use bevy::prelude::{App, DetectChanges, PreUpdate, Update, Vec2};
     use client_interaction::movement::LocalPhysicsController;
     use client_state::{PlayerRuntime, RuntimeSettings};
     use client_ui::test_support::pack_harness;
@@ -150,7 +150,18 @@ fn touch_crouch_survives_lift_in_the_gameplay_input_system() {
                 position: Vec2::new(center[0] * size_f[0], center[1] * size_f[1]),
             });
         }
+        let feedback_tick = |app: &App| {
+            app.world()
+                .resource_ref::<UiPresentationResource>()
+                .last_changed()
+        };
+        let before = feedback_tick(&app);
         app.update();
+        assert_eq!(
+            feedback_tick(&app) != before,
+            phase.is_some(),
+            "a press or release changes the HUD, an idle finger-free frame reuses it"
+        );
         assert_eq!(
             app.world()
                 .resource::<SemanticTouchTargets>()

@@ -46,9 +46,8 @@ pub(super) fn approaching_ledge(
     let travel = Vec3::new(x * distance, 0.0, z * distance);
     let body = Aabb::player_at(state.position);
     let path = body.swept(travel);
-    let headroom = path
-        .translated(Vec3::new(0.0, 1.0, 0.0))
-        .swept(Vec3::new(0.0, 0.25, 0.0));
+    // A ceiling can clip the top of the jump and still leave room to stand on the ledge.
+    let headroom = path.translated(Vec3::new(0.0, 1.0, 0.0));
     let Ok(solids) = world.collision_boxes(Aabb::new(path.min, headroom.max)) else {
         return false;
     };
@@ -121,16 +120,19 @@ mod tests {
     }
 
     #[test]
-    fn touch_auto_jump_walks_up_one_block_and_obeys_jump_permission() {
+    fn touch_auto_jump_matches_a_manual_jump_under_a_low_ceiling_and_obeys_jump_permission() {
         use crate::movement::{LocalPhysicsController, PhysicsSampleContext};
         let ledge = Terrain(vec![
             Aabb::new(Vec3::new(-8.0, 0.0, -8.0), Vec3::new(8.0, 1.0, 32.0)),
             Aabb::new(Vec3::new(-8.0, 1.0, 1.0), Vec3::new(8.0, 2.0, 32.0)),
+            // Two blocks of standing room above the ledge.
+            Aabb::new(Vec3::new(-8.0, 4.0, -8.0), Vec3::new(8.0, 5.0, 32.0)),
         ]);
-        for (enabled, locked, climbs) in [
-            (true, false, true),
-            (false, false, false),
-            (true, true, false),
+        for (manual, enabled, locked, climbs) in [
+            (true, false, false, true),
+            (false, true, false, true),
+            (false, false, false, false),
+            (false, true, true, false),
         ] {
             let mut physics = LocalPhysicsController::default();
             physics.reanchor_network_position(
@@ -139,7 +141,7 @@ mod tests {
                 true,
             );
             let mut jumps = 0;
-            for _ in 0..40 {
+            for tick in 0..40 {
                 let context = PhysicsSampleContext {
                     touch_auto_jump: enabled,
                     input_mode: protocol::PlayerInputMode::Touch,
@@ -154,6 +156,7 @@ mod tests {
                     std::time::Duration::from_millis(50),
                     MovementInput {
                         forward: 1.0,
+                        jumping: manual && tick == 10,
                         ..Default::default()
                     },
                     context,
@@ -167,7 +170,11 @@ mod tests {
                 }
             }
             let state = physics.state().unwrap();
-            assert_eq!(jumps, usize::from(climbs), "{state:?}");
+            assert_eq!(
+                jumps,
+                usize::from(climbs),
+                "manual={manual}, auto={enabled}, locked={locked}: {state:?}"
+            );
             assert_eq!(
                 state.position.y > 1.9 && state.position.z > 1.0,
                 climbs,

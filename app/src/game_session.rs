@@ -64,6 +64,10 @@ impl SessionWorld<'_> {
         self.client_world.pending_surface_spawn = None;
         self.fatal_error.0 = None;
         self.client_world.transfer_notice = None;
+        #[cfg(target_os = "ios")]
+        {
+            self.client_world.resume = Default::default();
+        }
         quiesce_local_player(
             &mut self.movement,
             &mut self.local_physics,

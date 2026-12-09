@@ -395,6 +395,9 @@ impl MenuRuntime {
 
     /// The actions keyboard and gamepad focus cycles through on the current screen.
     pub(super) fn focus_actions(&self) -> Vec<MenuAction> {
+        if self.checking_connection {
+            return vec![MenuAction::AddBack];
+        }
         if let Some(state) = &self.realm_membership.state {
             return state
                 .actions()

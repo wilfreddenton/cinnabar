@@ -126,6 +126,8 @@ pub(crate) struct ClientWorld {
     pub(crate) dimension_transfer: dimension::DimensionTransfer,
     pub(crate) respawn: respawn::RespawnLifecycle,
     pub(crate) transfer_notice: Option<TransferNotice>,
+    #[cfg(target_os = "ios")]
+    pub(crate) resume: crate::session::resume::ResumeCheck,
     pub(crate) network_decode_errors: u64,
     pub(crate) client_blob_cache_enabled: bool,
     pub(crate) client_blob_cache: BlobCacheStats,
@@ -158,6 +160,8 @@ impl ClientWorld {
             dimension_transfer: dimension::DimensionTransfer::default(),
             respawn: respawn::RespawnLifecycle::default(),
             transfer_notice: None,
+            #[cfg(target_os = "ios")]
+            resume: Default::default(),
             network_decode_errors: 0,
             client_blob_cache_enabled: false,
             client_blob_cache: BlobCacheStats::default(),

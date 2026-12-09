@@ -99,6 +99,7 @@ impl MenuRuntime {
             // of exiting the process when its one session fails.
             launcher: visible,
             visible,
+            checking_connection: false,
             screen: initial.screen,
             focused: 0,
             hovered: initial.hovered,

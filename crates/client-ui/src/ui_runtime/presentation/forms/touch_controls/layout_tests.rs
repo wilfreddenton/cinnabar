@@ -329,7 +329,7 @@ fn held_utility_choice_paints_pressed_feedback() {
     p.enable_touch_controls(true);
     p.toggle_touch_utilities();
     for held in [false, true, false] {
-        p.set_touch_contacts(if held {
+        let contacts = if held {
             vec![TouchContact {
                 contact_id: 1,
                 activity_sequence: 0,
@@ -339,7 +339,8 @@ fn held_utility_choice_paints_pressed_feedback() {
             }]
         } else {
             vec![]
-        });
+        };
+        p.set_touch_feedback(&contacts, false, false, None);
         let mut nodes = Vec::new();
         p.append_touch_controls(
             &runtime,
@@ -382,8 +383,7 @@ fn relocated_touch_toggles_hit_and_keep_the_pressed_art_after_lift() {
     let size = [678, 466];
     let window = size.map(|v| v as f32);
     for button in [touch::SNEAK, touch::SPRINT] {
-        p.set_touch_contacts(Vec::new());
-        p.set_touch_button_latches(false, false);
+        p.set_touch_feedback(&[], false, false, None);
         let idle = paint(&mut p, &player, &runtime, size);
         let frame = p.screens.touch.frame.as_ref().unwrap();
         let hit = frame
@@ -397,16 +397,20 @@ fn relocated_touch_toggles_hit_and_keep_the_pressed_art_after_lift() {
             p.gameplay_touch_region(center, window).unwrap().hit_id,
             button
         );
-        p.set_touch_contacts(vec![TouchContact {
-            contact_id: 1,
-            activity_sequence: 0,
-            position: center,
-            delta: [0.; 2],
-            hit_id: Some(button),
-        }]);
+        p.set_touch_feedback(
+            &[TouchContact {
+                contact_id: 1,
+                activity_sequence: 0,
+                position: center,
+                delta: [0.; 2],
+                hit_id: Some(button),
+            }],
+            false,
+            false,
+            None,
+        );
         let held = paint(&mut p, &player, &runtime, size);
-        p.set_touch_contacts(Vec::new());
-        p.set_touch_button_latches(button == touch::SPRINT, button == touch::SNEAK);
+        p.set_touch_feedback(&[], button == touch::SPRINT, button == touch::SNEAK, None);
         let latched = paint(&mut p, &player, &runtime, size);
         let sprites = |nodes: &[UiNode]| {
             nodes
@@ -431,4 +435,28 @@ fn relocated_touch_toggles_hit_and_keep_the_pressed_art_after_lift() {
         );
         assert_eq!(sprites(&held), sprites(&latched));
     }
+}
+
+#[test]
+fn idle_touch_feedback_reuses_the_hud_until_a_displayed_value_changes() {
+    let mut p = crate::test_support::mini_engine_presentation();
+    assert!(!p.set_touch_feedback(&[], false, false, None));
+    let mut finger = TouchContact {
+        contact_id: 1,
+        activity_sequence: 1,
+        position: [0.2, 0.8],
+        delta: [0.; 2],
+        hit_id: Some(touch::SPRINT),
+    };
+    assert!(p.set_touch_feedback(std::slice::from_ref(&finger), false, false, None));
+    assert!(!p.set_touch_feedback(std::slice::from_ref(&finger), false, false, None));
+    finger.position[0] = 0.3;
+    assert!(p.set_touch_feedback(&[finger], false, false, None));
+    assert!(p.set_touch_feedback(&[], true, false, None));
+    assert!(!p.set_touch_feedback(&[], true, false, None));
+    assert!(p.set_touch_feedback(&[], true, true, None));
+    assert!(p.set_touch_feedback(&[], true, true, Some((1, 0.5))));
+    assert!(!p.set_touch_feedback(&[], true, true, Some((1, 0.5))));
+    assert!(p.set_touch_feedback(&[], false, false, None));
+    assert!(!p.set_touch_feedback(&[], false, false, None));
 }
