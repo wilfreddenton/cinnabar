@@ -40,7 +40,7 @@ pub(crate) fn press(
         {
             return false;
         }
-        if vetoed {
+        if vetoed || context.touch.as_ref().is_some_and(|touch| touch.food_hold) {
             return true;
         }
         let Some(selection) = verified_use_selection(&player, &context.ui) else {

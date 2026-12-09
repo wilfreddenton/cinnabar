@@ -1,5 +1,8 @@
 use crate::ui_runtime::presentation::forms::{ServerUiPack, pack_harness, snapshot};
 
+// Leave enough visible entries to virtualize the grid even with item groups folded.
+const LARGE_CATALOG_ITEMS: u32 = 2048;
+
 #[test]
 fn inventory_pack_replacement_preserves_pixels_and_rechecks_virtualization() {
     let Some(mut presentation) =
@@ -11,7 +14,7 @@ fn inventory_pack_replacement_preserves_pixels_and_rechecks_virtualization() {
         return;
     };
     let mut player = player_state::PlayerState::new(1);
-    let mut runtime = crate::test_support::creative_with(&mut player, 256);
+    let mut runtime = crate::test_support::creative_with(&mut player, LARGE_CATALOG_ITEMS);
     runtime.select_inventory_layout(&mut player, 2).unwrap();
     runtime
         .screen_state_mut()
@@ -94,7 +97,7 @@ fn unrelated_server_ui_keeps_creative_search_virtualized() {
         br#"{"namespace":"hud","test_label":{"type":"label","text":"Fixture"}}"#.to_vec(),
     )];
     let mut player = player_state::PlayerState::new(1);
-    let mut runtime = crate::test_support::creative_with(&mut player, 2048);
+    let mut runtime = crate::test_support::creative_with(&mut player, LARGE_CATALOG_ITEMS);
     runtime.select_inventory_layout(&mut player, 2).unwrap();
     runtime
         .screen_state_mut()

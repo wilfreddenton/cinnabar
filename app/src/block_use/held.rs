@@ -77,6 +77,10 @@ pub(super) fn maintain_block_use(
         &context.ui,
         context.client_world.stream.as_ref(),
     );
+    let food_hold = context.touch.as_ref().is_some_and(|touch| touch.food_hold);
+    if food_hold {
+        use_phase = Default::default();
+    }
     if vetoed {
         use_phase.pressed = false;
     }
@@ -93,6 +97,10 @@ pub(super) fn maintain_block_use(
             && (attacking || use_phase.pressed || !use_phase.held)))
         && !stop_block_use(&mut runtime, &context, use_phase.pressed && !attacking)
     {
+        return;
+    }
+    if food_hold {
+        runtime.clear_press();
         return;
     }
     if !runtime.observe_use(

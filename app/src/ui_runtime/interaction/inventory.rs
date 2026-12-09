@@ -88,7 +88,9 @@ pub(crate) fn drive_world_inventory_keys(
     if emote_input.is_some_and(|consumed| consumed.0) {
         return;
     }
-    let drop = binding_pressed(menu.as_deref(), BindingId::Drop, &keys, &mouse)
+    let touch_slot = touch.as_deref().and_then(|touch| touch.hotbar_stack_drop);
+    let drop = touch_slot.is_some()
+        || binding_pressed(menu.as_deref(), BindingId::Drop, &keys, &mouse)
         || binding_gamepad(menu.as_deref(), BindingId::Drop, &gamepads);
     let use_book = binding_pressed(menu.as_deref(), BindingId::Use, &keys, &mouse)
         || touch.is_some_and(|touch| touch.pressed(semantic_input::touch::USE));
@@ -134,13 +136,16 @@ pub(crate) fn drive_world_inventory_keys(
     {
         return;
     }
-    let Some(slot) = player_runtime.selected_hotbar_slot() else {
+    let Some(slot) = player_runtime
+        .selected_hotbar_slot()
+        .filter(|slot| touch_slot.is_none_or(|touch| touch == *slot))
+    else {
         return;
     };
     let control = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     if runtime
         .inventory_ledger_mut(&mut player_runtime)
-        .begin_world_drop(slot, (!control).then_some(1))
+        .begin_world_drop(slot, (touch_slot.is_none() && !control).then_some(1))
         .is_ok()
     {
         swing.swing(&player_runtime);

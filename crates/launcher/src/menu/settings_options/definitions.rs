@@ -572,5 +572,11 @@ settings! {
         [(SettingPanel::VideoCustomization, 15)], [SettingsGroup::Video], None, None;
     CustomPackHotbar => "custom_pack_hotbar", toggle("Resource Pack Hotbar", true),
         [(SettingPanel::GlobalResources, 0)], [], None, None;
+    TouchToggleSprint => "touch_toggle_sprint", toggle("Tap to toggle sprint", false),
+        [(SettingPanel::Touch, 2)], [], None, None;
+    TouchToggleSneak => "touch_toggle_sneak", toggle("Tap to toggle crouch", false),
+        [(SettingPanel::Touch, 3)], [], None, None;
+    TouchAutoJump => "touch_auto_jump", toggle("Auto-jump", false),
+        [(SettingPanel::Touch, 4)], [], None, None;
 
 }

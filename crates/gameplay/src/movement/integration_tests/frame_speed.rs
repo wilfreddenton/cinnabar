@@ -23,6 +23,7 @@ fn speed_frame(sprint: semantic_input::ActionPhase) -> super::PhysicsFrameInput 
         sneak: Default::default(),
         toggle_sprint: false,
         always_sprint: false,
+        touch_auto_jump: false,
         toggle_sneak: false,
         facts: Default::default(),
         item_use_modifier: None,

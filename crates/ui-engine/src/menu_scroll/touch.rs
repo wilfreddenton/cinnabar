@@ -7,6 +7,8 @@ pub(super) struct TouchScroll {
     key: String,
     start: UiPoint,
     last: UiPoint,
+    last_sample: f64,
+    velocity: f32,
     consumed: bool,
     scrollbar: bool,
     thumb_drag: Option<(String, f32)>,
@@ -20,12 +22,15 @@ impl<F: PartialEq> MenuScrolls<F> {
             return false;
         };
         let key = area.key.clone();
+        let interrupted = self.motion.remove(&key).is_some();
         let scrollbar = self.press(point);
         self.touch = Some(TouchScroll {
             key,
             start: point,
             last: point,
-            consumed: scrollbar,
+            last_sample: self.seconds,
+            velocity: 0.0,
+            consumed: scrollbar || interrupted,
             scrollbar,
             thumb_drag: self.drag.take(),
         });
@@ -55,7 +60,18 @@ impl<F: PartialEq> MenuScrolls<F> {
             } else {
                 touch.consumed |= (point.y() - touch.start.y()).abs() > ui::TOUCH_DRAG_DISTANCE;
                 if touch.consumed {
-                    self.scroll_by(&touch.key, point.y() - touch.last.y());
+                    let delta = point.y() - touch.last.y();
+                    let dt = (self.seconds - touch.last_sample) as f32;
+                    if dt > 0.0 {
+                        // Filter consecutive frame samples, including a finger resting before lift.
+                        let alpha = 1.0 - (-dt / 0.045).exp();
+                        touch.velocity += alpha * (delta / dt - touch.velocity);
+                        touch.last_sample = self.seconds;
+                    }
+                    self.scroll_by(&touch.key, delta);
+                }
+                if !touch.consumed {
+                    touch.last_sample = self.seconds;
                 }
                 // Accumulate movement below the threshold, so the first drag applies it too.
                 if touch.consumed {
@@ -68,6 +84,20 @@ impl<F: PartialEq> MenuScrolls<F> {
             self.touch = Some(touch);
         } else {
             self.drag = None;
+            if self.smooth
+                && touch.consumed
+                && !touch.scrollbar
+                && point.is_some()
+                && let Some(area) = self.areas.iter().find(|area| area.key == touch.key)
+                && let Some(motion) = crate::scroll::ScrollTween::from_swipe(
+                    area.offset,
+                    -touch.velocity / area.scale,
+                    area.max,
+                    self.seconds,
+                )
+            {
+                self.motion.insert(touch.key, motion);
+            }
         }
         consumed
     }
@@ -90,6 +120,26 @@ mod tests {
         assert!(scrolls.move_touch(Some(point(150.0, 0.0)), false));
         assert_eq!(scrolls.offsets()["list"], 40.0);
         assert!(!scrolls.move_touch(Some(point(50.0, 0.0)), true));
+    }
+
+    #[test]
+    fn flick_coasts_after_release_and_a_new_touch_stops_it() {
+        let mut scrolls = MenuScrolls::<()>::default();
+        scrolls.set_areas(vec![area()]);
+        scrolls.configure_motion(true, 0.0);
+        scrolls.begin_touch(point(40.0, 80.0));
+        scrolls.configure_motion(true, 0.032);
+        scrolls.move_touch(Some(point(40.0, 24.0)), true);
+        scrolls.configure_motion(true, 0.048);
+        scrolls.move_touch(Some(point(40.0, 20.0)), false);
+        let release = scrolls.offsets()["list"];
+        scrolls.configure_motion(true, 0.12);
+        let coast = scrolls.offsets()["list"];
+        assert!(coast > release);
+        scrolls.begin_touch(point(40.0, 30.0));
+        assert!(scrolls.move_touch(Some(point(40.0, 30.0)), false));
+        scrolls.configure_motion(true, 1.0);
+        assert_eq!(scrolls.offsets()["list"], coast);
     }
 
     /// Small movements remain taps; cancellation and screen changes release capture.

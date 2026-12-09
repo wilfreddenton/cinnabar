@@ -15,6 +15,8 @@ pub(super) mod committed_ui;
 mod control_apply;
 mod dimension;
 mod input_locks;
+#[cfg(test)]
+pub(crate) use input_locks::tests::{Floor as TestFloor, movement_frame as test_movement_frame};
 mod local_retention;
 pub(crate) mod publication;
 mod respawn;
