@@ -13,6 +13,7 @@ fn enchantment_names_resolve_complete_keys_and_level_fallbacks() {
     let entries = [
         ("enchantment.damage.all", "Sharpness"),
         ("enchantment.fire", "Fire Aspect"),
+        ("enchantment.mending", "Mending"),
         ("enchantment.level.2", "II"),
         ("enchantment.mending", "Mending"),
     ]
