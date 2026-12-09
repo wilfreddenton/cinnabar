@@ -8,8 +8,8 @@ impl UiPresentationRuntime {
     }
 
     /// Dismisses the dropdown when gameplay loses input or a menu choice is selected.
-    pub fn close_touch_utilities(&mut self) {
-        self.screens.touch.utilities_open = false;
+    pub fn close_touch_utilities(&mut self) -> bool {
+        std::mem::take(&mut self.screens.touch.utilities_open)
     }
 
     /// Finds the largest vertical roster region clear of placed utility controls.

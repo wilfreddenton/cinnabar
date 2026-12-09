@@ -96,6 +96,7 @@ use launcher::menu::{MenuAction, MenuDialog, MenuField, MenuScreen, MenuServerTa
 #[derive(Debug, Resource)]
 pub struct MenuRuntime {
     visible: bool,
+    checking_connection: bool,
     screen: MenuScreen,
     focused: usize,
     hovered: Option<MenuAction>,
@@ -290,7 +291,13 @@ impl MenuRuntime {
     }
 
     pub fn is_visible(&self) -> bool {
-        self.visible
+        self.visible || self.checking_connection
+    }
+
+    /// Covers the current gameplay or menu without changing the screen to return to.
+    #[cfg(any(target_os = "ios", test))]
+    pub fn set_checking_connection(&mut self, checking: bool) {
+        self.checking_connection = checking;
     }
 
     /// Settings retains the background of the launcher or world beneath it; pause, its invite
@@ -471,6 +478,12 @@ impl MenuRuntime {
     }
 
     pub fn activate(&mut self, action: MenuAction) {
+        if self.checking_connection {
+            if action == MenuAction::AddBack {
+                self.request_disconnect();
+            }
+            return;
+        }
         if self.dismiss_minecraft_import(action) {
             return;
         }

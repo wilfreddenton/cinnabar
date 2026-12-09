@@ -16,6 +16,8 @@
 mod android;
 mod category;
 pub mod flight;
+#[cfg(any(target_os = "ios", test))]
+mod ios_redraw;
 mod json;
 #[cfg(test)]
 mod tests;
@@ -229,6 +231,8 @@ pub fn install(options: Options) -> Result<(), InstallError> {
         .flight_recorder
         .then(|| flight::FlightLayer.with_filter(flight::filter(&options.base_filter)));
     let subscriber = Registry::default().with(session).with(recorder);
+    #[cfg(target_os = "ios")]
+    let subscriber = subscriber.with(ios_redraw::RedrawNoise);
     tracing::subscriber::set_global_default(subscriber)
         .map_err(|_| InstallError::AlreadyInstalled)?;
     let logger = tracing_log::LogTracer::init();

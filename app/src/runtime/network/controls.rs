@@ -111,13 +111,23 @@ pub(super) fn apply(
             decode_error_count,
             server_disconnect,
             origin,
-        } => (
-            SessionEnd::Failed {
-                failure: session_failure_display(&message, server_disconnect.as_ref()),
-                remote_close: origin == NetworkFailureOrigin::Receive,
-            },
-            decode_error_count,
-        ),
+        } => {
+            #[cfg(target_os = "ios")]
+            if origin != NetworkFailureOrigin::Startup
+                && server_disconnect
+                    .as_ref()
+                    .is_none_or(|event| matches!(event.reason.as_str(), "TimedOut" | "Timeout"))
+            {
+                client_world.resume.transport_failed();
+            }
+            (
+                SessionEnd::Failed {
+                    failure: session_failure_display(&message, server_disconnect.as_ref()),
+                    remote_close: origin == NetworkFailureOrigin::Receive,
+                },
+                decode_error_count,
+            )
+        }
         NetworkControlEvent::Transferred {
             target: SessionTransferTarget { host, port },
             decode_error_count,

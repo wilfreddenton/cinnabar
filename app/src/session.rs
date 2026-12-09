@@ -35,6 +35,8 @@ mod address;
 #[cfg(all(test, unix))]
 mod cache_tests;
 mod client_id;
+#[cfg(any(target_os = "ios", test))]
+pub(crate) mod resume;
 mod startup;
 
 use address::login_server_address;
@@ -58,6 +60,8 @@ pub(crate) struct SessionController {
     /// A join waiting for mod consent before its cache mode is captured.
     pending: Option<JoinIntent>,
     generation: u64,
+    #[cfg(target_os = "ios")]
+    retry_on_foreground: bool,
     client_random_id: Option<protocol::ClientRandomId>,
     client_id_load: Option<
         std::sync::Mutex<std::sync::mpsc::Receiver<std::io::Result<protocol::ClientRandomId>>>,
@@ -91,6 +95,8 @@ impl SessionController {
             join: None,
             pending: None,
             generation: 1,
+            #[cfg(target_os = "ios")]
+            retry_on_foreground: false,
             client_random_id: None,
             client_id_load: None,
             presence: None,
@@ -330,6 +336,10 @@ impl SessionResources<'_> {
         let directory = controller.directory.take();
         let join = controller.join.take();
         controller.pending = None;
+        #[cfg(target_os = "ios")]
+        {
+            controller.retry_on_foreground = false;
+        }
         let core = leave.section("core_shutdown");
         controller.core.stop_detached(move || {
             let _core = core;
@@ -783,13 +793,26 @@ pub(crate) fn recover_session_failure(
     mut menu: ResMut<MenuRuntime>,
     mut session: SessionResources,
 ) {
+    #[cfg(target_os = "ios")]
+    resume::poll_session(&mut session, &mut menu);
     let Some(error) = session.state.fatal_error.0.clone() else {
         return;
     };
     if !menu.absorb_session_failure(&error) {
         return;
     }
+    #[cfg(target_os = "ios")]
+    let retry = session.controller.retry_on_foreground
+        || session
+            .state
+            .client_world
+            .resume
+            .should_retry_failure(client_shell::scene_phase());
     session.leave();
+    #[cfg(target_os = "ios")]
+    {
+        session.controller.retry_on_foreground = retry;
+    }
     session.controller.publish(&mut menu);
 }
 

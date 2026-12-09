@@ -133,19 +133,27 @@ impl UiPresentationRuntime {
         state.enabled && state.mode.interacts_by_touch()
     }
 
-    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) {
-        self.screens.touch.contacts = contacts;
-    }
-
-    /// Retains movement toggle intent for rendering independent of physical contacts.
-    pub fn set_touch_button_latches(&mut self, sprint: bool, sneak: bool) {
-        self.screens.touch.sprint_latched = sprint;
-        self.screens.touch.sneak_latched = sneak;
-    }
-
-    /// Shows hold-to-drop progress on the same HUD cell used for hit testing.
-    pub fn set_touch_drop_progress(&mut self, progress: Option<(u8, f32)>) {
-        self.screens.touch.drop_progress = progress;
+    /// Updates the HUD's touch feedback and reports whether its cached frame is stale.
+    pub fn set_touch_feedback(
+        &mut self,
+        contacts: &[TouchContact],
+        sprint: bool,
+        sneak: bool,
+        drop_progress: Option<(u8, f32)>,
+    ) -> bool {
+        let state = &mut self.screens.touch;
+        let contacts_changed = state.contacts != contacts;
+        let changed = contacts_changed
+            || state.sprint_latched != sprint
+            || state.sneak_latched != sneak
+            || state.drop_progress != drop_progress;
+        if contacts_changed {
+            contacts.clone_into(&mut state.contacts);
+        }
+        state.sprint_latched = sprint;
+        state.sneak_latched = sneak;
+        state.drop_progress = drop_progress;
+        changed
     }
 
     /// The control under a normalized `position` in a `window` of logical pixels: a hotbar slot,

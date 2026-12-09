@@ -16,7 +16,7 @@ use semantic_input::{TouchContact, TouchControlRegion, TouchControlState, touch}
 use crate::{camera::freeform_pick::FreeformPickPoint, semantic_controls::SemanticTouchTargets};
 use client_shell::{
     menu::MenuRuntime,
-    ui_resources::{UiPresentationResource, UiRuntimeResource},
+    ui_resources::{UiPresentationResource, UiRuntimeResource, update},
 };
 
 mod hotbar;
@@ -250,10 +250,10 @@ pub(crate) fn drive_gameplay_touch_targets(
         world_touches.forget();
         *world_touches.crouch = TouchCrouch::default();
         *world_touches.hotbar = None;
-        presentation.set_touch_drop_progress(None);
-        presentation.set_touch_button_latches(false, false);
-        presentation.set_touch_contacts(Vec::new());
-        presentation.close_touch_utilities();
+        update(&mut presentation, |view| {
+            let closed = view.close_touch_utilities();
+            view.set_touch_feedback(&[], false, false, None) || closed
+        });
         return;
     };
     // Panels and modals over the world own touches, so mod buttons beneath them never fire.
@@ -314,7 +314,9 @@ pub(crate) fn drive_gameplay_touch_targets(
                     ui.toggle_touch_player_list();
                     presentation.close_touch_utilities();
                 }
-                touch::DISMISS_UTILITIES => presentation.close_touch_utilities(),
+                touch::DISMISS_UTILITIES => {
+                    presentation.close_touch_utilities();
+                }
                 touch::EMOTE => {
                     ui.emotes_mut().open();
                     presentation.close_touch_utilities();
@@ -337,9 +339,9 @@ pub(crate) fn drive_gameplay_touch_targets(
             world_touches.forget();
             *world_touches.crouch = TouchCrouch::default();
             *world_touches.hotbar = None;
-            presentation.set_touch_drop_progress(None);
-            presentation.set_touch_button_latches(false, false);
-            presentation.set_touch_contacts(Vec::new());
+            update(&mut presentation, |view| {
+                view.set_touch_feedback(&[], false, false, None)
+            });
             return;
         }
     };
@@ -398,7 +400,6 @@ pub(crate) fn drive_gameplay_touch_targets(
             }
         }
     }
-    presentation.set_touch_drop_progress(progress);
     let toggle_crouch = !mod_buttons_covered
         && world_touches.settings.as_ref().is_some_and(|settings| {
             settings
@@ -482,11 +483,10 @@ pub(crate) fn drive_gameplay_touch_targets(
         .locomotion
         .as_ref()
         .map_or((false, false), |state| state.touch_button_latches());
-    presentation.set_touch_button_latches(
-        sprint,
-        targets.touch_crouch.map_or(sneak, |phase| phase.held),
-    );
-    presentation.set_touch_contacts(held.clone());
+    let sneak = targets.touch_crouch.map_or(sneak, |phase| phase.held);
+    update(&mut presentation, |view| {
+        view.set_touch_feedback(&held, sprint, sneak, progress)
+    });
     let look_scaled = |sample: TouchContact| {
         if matches!(sample.hit_id, Some(touch::LOOK_SURFACE | touch::ATTACK)) {
             TouchContact {
